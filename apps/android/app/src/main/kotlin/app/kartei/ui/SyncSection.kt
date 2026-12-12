@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
@@ -53,8 +52,6 @@ private fun statusLine(now: Long): String = when {
 /** Settings → Sync: self-hosted Anki sync server only. */
 @Composable
 fun SyncSection(store: DeckStore) {
-    val context = LocalContext.current
-    remember { SyncCenter.init(context) }
     val login = SyncCenter.login
     val busy = SyncCenter.busy
     ReachHeading("Sync")
@@ -121,8 +118,6 @@ fun FullSyncDialog(store: DeckStore, choice: FullChoice) {
  */
 @Composable
 fun SyncStatusLink(store: DeckStore, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    remember { SyncCenter.init(context) }
     LaunchedEffect(store.phase) { if (store.phase == Phase.Ready) SyncCenter.syncOnStart(store) }
     if (SyncCenter.login == null) return
     var ask by remember { mutableStateOf(false) }

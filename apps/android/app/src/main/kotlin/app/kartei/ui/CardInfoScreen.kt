@@ -55,8 +55,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val shortDate = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-private val longDate = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.getDefault())
+// read each time: the language can change while the app runs
+private fun shortDate() = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+private fun longDate() = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.getDefault())
 private fun day(secs: Long) = Instant.ofEpochSecond(secs).atZone(ZoneId.systemDefault()).toLocalDate()
 
 /** Card info (info.html): FSRS stability, recall now, difficulty, lapses, the recall curve and the review log. */
@@ -129,10 +130,10 @@ fun CardInfoScreen(store: DeckStore, cardId: Long, close: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         val due = when {
             r.state == Insights.State.New -> "Not yet studied."
-            s.hasDueDate() -> "Due ${day(s.dueDate).format(longDate)}."
+            s.hasDueDate() -> "Due ${day(s.dueDate).format(longDate())}."
             else -> ""
         }
-        KCaption("${s.notetype} note, ${s.cardType}. In ${s.deck}. Added ${day(s.added).format(longDate)}. $due Preset: ${s.preset}.", Modifier.padding(bottom = 24.dp))
+        KCaption("${s.notetype} note, ${s.cardType}. In ${s.deck}. Added ${day(s.added).format(longDate())}. $due Preset: ${s.preset}.", Modifier.padding(bottom = 24.dp))
     }
 }
 
@@ -154,7 +155,7 @@ private fun answerName(kind: Int, button: Int) = when {
 private fun LogRow(e: anki.stats.CardStatsResponse.StatsRevlogEntry) {
     val forgot = e.buttonChosen == 1 && e.reviewKindValue < 4
     Row(Modifier.heightIn(min = 36.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-        BasicText(day(e.time).format(shortDate), style = kBody(14), modifier = Modifier.weight(1f))
+        BasicText(day(e.time).format(shortDate()), style = kBody(14), modifier = Modifier.weight(1f))
         Row(Modifier.weight(1.2f), verticalAlignment = Alignment.CenterVertically) {
             if (forgot) Box(Modifier.padding(end = 6.dp).size(8.dp).background(Ink.forgot))
             BasicText(answerName(e.reviewKindValue, e.buttonChosen), style = kBody(14, 700))
@@ -207,7 +208,7 @@ private fun RecallCurve(entries: List<anki.stats.CardStatsResponse.StatsRevlogEn
             BasicText("${(desired * 100).roundToInt()}%", style = kBody(13, color = Ink.muted), modifier = Modifier.align(Alignment.TopStart).padding(top = 2.dp))
         }
         Row(Modifier.fillMaxWidth()) {
-            BasicText(day(first).format(shortDate), style = kBody(13, color = Ink.muted), modifier = Modifier.weight(1f))
+            BasicText(day(first).format(shortDate()), style = kBody(13, color = Ink.muted), modifier = Modifier.weight(1f))
             if (misses > 0) Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(Ink.forgot)); Spacer(Modifier.width(4.dp)); BasicText("forgot", style = kBody(13, color = Ink.muted))
             }

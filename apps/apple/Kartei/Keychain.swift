@@ -1,6 +1,7 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import Foundation
+import LocalAuthentication
 import Security
 
 /// Small wrapper over generic-password Keychain items. Holds the sync host key, never a password.
@@ -64,7 +65,9 @@ struct Keychain {
         q[kSecReturnData] = true
         q[kSecMatchLimit] = kSecMatchLimitOne
         // Never block on an access prompt (e.g. the app's signature changed): fail, and the app asks to log in again.
-        q[kSecUseAuthenticationUI] = kSecUseAuthenticationUIFail
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        q[kSecUseAuthenticationContext] = context
         var result: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &result)
         let out = result as? Data

@@ -186,9 +186,11 @@ final class BrowseModel {
             let timing: Anki_Scheduler_SchedTimingTodayResponse? = try? backend.call(SchedulerMethods.schedTimingToday)
             var loaded: [Int64: BrowseRow] = [:]
             for cid in batch { if let row = try? Self.row(backend, cid, timing) { loaded[cid] = row } }
+            // a constant copy crosses to the main actor, not the variable this task fills
+            let found = loaded
             await MainActor.run {
                 guard gen == self.generation else { return }
-                self.rows.merge(loaded) { $1 }
+                self.rows.merge(found) { $1 }
                 self.loading.subtract(batch)
             }
         }
@@ -250,7 +252,8 @@ final class BrowseModel {
             let timing: Anki_Scheduler_SchedTimingTodayResponse? = try? backend.call(SchedulerMethods.schedTimingToday)
             var loaded: [Int64: BrowseRow] = [:]
             for cid in cids { if let row = try? Self.row(backend, cid, timing) { loaded[cid] = row } }
-            await MainActor.run { self.rows.merge(loaded) { $1 } }
+            let found = loaded
+            await MainActor.run { self.rows.merge(found) { $1 } }
         }
     }
 

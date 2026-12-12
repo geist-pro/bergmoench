@@ -11,6 +11,7 @@ import android.content.Intent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import app.kartei.sync.SyncCenter
 import app.kartei.ui.AppShell
 import app.kartei.ui.ThemeState
 
@@ -22,6 +23,8 @@ class MainActivity : ComponentActivity() {
         val theme = ThemePrefs.of(this)
         // Reading it applies "Stronger contrast" to ThemeState before the first frame.
         ReadingPrefs.of(this)
+        // The sync login, read once per process before Home and Settings show it (it was read inside a composable).
+        SyncCenter.init(this)
         // Before the first frame: bars and window background already in the chosen look (values-night covers the launch window).
         applyWindow(theme.family, theme.isDark(ThemePrefs.systemDark(this)))
         super.onCreate(savedInstanceState)
