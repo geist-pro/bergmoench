@@ -141,16 +141,22 @@ struct AppShell: View {
             if case .success(let url) = result { open(url) }
         }
         .toolbar {
-            if session == nil && prefs.loaded && prefs.onboarded {
-                ToolbarItem(placement: .principal) {
-                    Picker("View", selection: $router.tab) {
-                        ForEach(Tab.shown, id: \.self) { Text($0 == .stats ? "Statistics" : $0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
-                    .help("Switch between your decks, the card browser and the statistics")
+            // The app's name and the switcher in the theme's colours: the system title and segmented control stayed
+            // white or grey whatever the theme (Gruvbox's cream text, Geist's blue headings).
+            // macOS 26 puts a glass capsule behind every toolbar item; these two draw their own look
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .navigation) { MacWindowTitle() }.sharedBackgroundVisibility(.hidden)
+                if session == nil && prefs.loaded && prefs.onboarded {
+                    ToolbarItem(placement: .principal) { MacScreenSwitcher(router: router) }.sharedBackgroundVisibility(.hidden)
+                }
+            } else {
+                ToolbarItem(placement: .navigation) { MacWindowTitle() }
+                if session == nil && prefs.loaded && prefs.onboarded {
+                    ToolbarItem(placement: .principal) { MacScreenSwitcher(router: router) }
                 }
             }
         }
+        .modifier(HidesSystemTitle())
         #endif
     }
 

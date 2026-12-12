@@ -56,6 +56,57 @@ struct MacCommands: Commands {
     }
 }
 
+/// The window's name in the theme's display colour, dimmed with the rest of the toolbar when the window is in the back.
+struct MacWindowTitle: View {
+    @Environment(\.controlActiveState) private var active
+
+    var body: some View {
+        Text("Bergmönch").font(Type.display(17, heavy: true)).foregroundStyle(Ink.display)
+            .opacity(active == .inactive ? 0.55 : 1)
+            .padding(.horizontal, 6)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Decks, Browse and Statistics as one segmented switch drawn in the theme's colours (Command-1 to 3 in the View menu).
+struct MacScreenSwitcher: View {
+    @Bindable var router: Router
+    @Environment(\.controlActiveState) private var active
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Tab.shown, id: \.self) { tab in
+                let on = router.tab == tab
+                Button { router.tab = tab } label: {
+                    Text(tab == .stats ? "Statistics" : tab.rawValue)
+                        .font(Type.body(13, on ? 600 : 500))
+                        .foregroundStyle(on ? Ink.text : Ink.muted)
+                        .padding(.horizontal, 14).frame(minHeight: 26)
+                        .background { if on { Capsule().fill(Ink.surface2) } }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Ink.surface))
+        .overlay(Capsule().strokeBorder(Ink.rule, lineWidth: 1))
+        .opacity(active == .inactive ? 0.55 : 1)
+        .help("Switch between your decks, the card browser and the statistics")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("View")
+    }
+}
+
+/// The system's own title would show next to ours (macOS 15 and later can take it out of the toolbar; the window
+/// keeps its name for the Window menu and Mission Control).
+struct HidesSystemTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) { content.toolbar(removing: .title) } else { content }
+    }
+}
+
 /// Settings in their own window (Command-comma), one toolbar tab per topic.
 struct MacSettingsView: View {
     let store: DeckStore

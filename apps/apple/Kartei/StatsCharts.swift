@@ -65,8 +65,14 @@ struct RetentionChart: View {
                 ctx.stroke(axis, with: .color(Ink.rule), lineWidth: 1)
                 var t = Path(); t.move(to: CGPoint(x: 0, y: y(target))); t.addLine(to: CGPoint(x: w, y: y(target)))
                 ctx.stroke(t, with: .color(Ink.muted), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                ctx.draw(Text("target \(Int((target * 100).rounded()))%").font(chartLabel).foregroundColor(Ink.muted),
-                         at: CGPoint(x: 0, y: y(target) - 4), anchor: .bottomLeading)
+                // drawn last, on a patch of the page colour: the day line often runs right through it
+                let label = ctx.resolve(Text("target \(Int((target * 100).rounded()))%").font(chartLabel).foregroundColor(Ink.muted))
+                let labelSize = label.measure(in: size)
+                let labelOrigin = CGPoint(x: 0, y: y(target) - 4 - labelSize.height)
+                defer {
+                    ctx.fill(Path(roundedRect: CGRect(origin: labelOrigin, size: labelSize).insetBy(dx: -3, dy: -1), cornerRadius: 2), with: .color(Ink.bg))
+                    ctx.draw(label, at: labelOrigin, anchor: .topLeading)
+                }
                 guard !points.isEmpty else { return }
                 var line = Path()
                 for (n, p) in points.enumerated() {
