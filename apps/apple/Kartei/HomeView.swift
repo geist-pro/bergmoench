@@ -6,6 +6,11 @@ import UniformTypeIdentifiers
 struct HomeView: View {
     let store: DeckStore
     let study: (DeckRow) -> Void
+    /// A wide iPad: the minutes, the calendar and the retention side by side, with more room around them.
+    var wide = false
+    /// The deck picked in the iPad sidebar: Study offers it instead of everything due.
+    var picked: DeckRow?
+    var unpick: () -> Void = {}
     @State private var importing = false
     @State private var deleting: DeckRow?
     @State private var swipedOpen: Int64?
@@ -52,13 +57,15 @@ struct HomeView: View {
                 // it floats over the end of the list, and the list scrolls under it.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        hero
+                        if wide { wideHero } else { hero }
                         table
                     }
                 }
                 .scrollIndicators(.hidden)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if let first = store.rows.firstToStudy, store.cardsToday > 0 {
+                    if let picked {
+                        pickedStudy(picked).padding(.top, 8).padding(.bottom, 8).scrollFade()
+                    } else if let first = store.rows.firstToStudy, store.cardsToday > 0 {
                         Button { study(first) } label: { PrimaryLabel(title: "Study now", detail: "\(store.cardsToday) cards") }
                             .buttonStyle(.plain).keyboardShortcut(.defaultAction)
                             .padding(.top, 8).padding(.bottom, 8)
@@ -67,7 +74,8 @@ struct HomeView: View {
                 }
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, wide ? 40 : 20)
+        .padding(.top, wide ? 12 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Ink.bg)
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "apkg") ?? .data]) { result in
@@ -78,8 +86,7 @@ struct HomeView: View {
             Button("Delete deck", role: .destructive) { store.deleteDeck(row); swipedOpen = nil }
             Button("Cancel", role: .cancel) { swipedOpen = nil }
         } message: { row in
-            Text(row.hasChildren ? "Its subdecks, cards and review history are deleted from this device. This can't be undone."
-                                 : "Its cards and review history are deleted from this device. This can't be undone.")
+            Text(DeleteCopy.message(hasChildren: row.hasChildren, synced: SyncController.shared.account != nil))
         }
         .sheet(item: $examDeck) { deck in
             ExamSheet(deck: deck, initial: store.examDates[deck.id]) { date in
@@ -99,14 +106,85 @@ struct HomeView: View {
                 .foregroundStyle(Ink.display)
                 Spacer(minLength: 12)
                 // At large text sizes the calendar gives its room to the words; Stats still has the history.
-                if !Type.isLarge { StudyCalendar(studied: store.studiedDays).padding(.bottom, 10) }
+                if !Type.isLarge { StudyCalendar(studied: store.studiedDays, today: store.studyToday).padding(.bottom, 10) }
             }
             .padding(.top, 12)
-            Text("today, about \(store.cardsToday) cards across \(store.topLevelDecks) \(store.topLevelDecks == 1 ? "deck" : "decks"). \(store.totals.new) of them are new.")
+            Text(todayLine)
                 .font(Type.body(14)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             retentionLine.padding(.top, 10)
         }
         .padding(.bottom, 16)
+    }
+
+    /// The sidebar's deck: study it, or go back to everything due.
+    private func pickedStudy(_ deck: DeckRow) -> some View {
+        let cards = deck.new + deck.learning + deck.due
+        return VStack(alignment: .leading, spacing: 8) {
+            if cards > 0 {
+                Button { study(deck) } label: { PrimaryLabel(title: "Study \(deck.name)", detail: "\(cards) cards") }
+                    .buttonStyle(.plain).keyboardShortcut(.defaultAction)
+            } else {
+                Text("Nothing to study in \(deck.name) today.").font(Type.body(15)).foregroundStyle(Ink.text)
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+            Button("Back to everything due", action: unpick)
+                .font(Type.body(15, 500)).foregroundStyle(Ink.text).underline()
+                .buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle())
+        }
+    }
+
+    private var todayLine: String {
+        "today, about \(store.cardsToday) cards across \(store.topLevelDecks) \(store.topLevelDecks == 1 ? "deck" : "decks"). \(store.totals.new) of them are new."
+    }
+
+    /// The iPad's hero: minutes, the five weeks and the retention in one row, so the deck table starts higher.
+    /// Where the three do not fit (portrait, next to the sidebar) the retention takes the line under them.
+    private var wideHero: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .bottom, spacing: 36) {
+                minutesBlock
+                if !Type.isLarge { StudyCalendar(studied: store.studiedDays, today: store.studyToday) }
+                retentionBlock
+                    .padding(.leading, 28)
+                    .overlay(alignment: .leading) { Rectangle().fill(Ink.rule).frame(width: 1) }
+                    .frame(minWidth: 220, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .bottom, spacing: 32) {
+                    minutesBlock
+                    if !Type.isLarge { StudyCalendar(studied: store.studiedDays, today: store.studyToday) }
+                }
+                retentionBlock
+            }
+        }
+        .padding(.top, 16).padding(.bottom, 28)
+    }
+
+    private var minutesBlock: some View {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("\(store.minutesToday)").font(Type.display(110, heavy: true)).tracking(-3).lineLimit(1).fixedSize()
+                    Text("min").font(Type.display(52, heavy: false)).tracking(-1).lineLimit(1).fixedSize()
+                }
+                .foregroundStyle(Ink.display)
+                Text(todayLine).font(Type.body(15)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(minWidth: 260, alignment: .leading)
+    }
+
+    private var retentionBlock: some View {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Remembered, last 30 days").font(Type.body(14)).foregroundStyle(Ink.muted)
+                if let r = store.retention {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(Int((r * 100).rounded()))%").font(Type.display(44, heavy: true)).foregroundStyle(Ink.display)
+                        Text("target \(Int((store.retentionTarget * 100).rounded()))%").font(Type.body(15)).foregroundStyle(Ink.muted)
+                    }
+                } else {
+                    Text("shown after 20 reviews").font(Type.body(15)).foregroundStyle(Ink.muted)
+                }
+            }
+            .accessibilityElement(children: .combine)
     }
 
     private var retentionLine: some View {
@@ -152,6 +230,13 @@ struct HomeView: View {
                         // instead of swiping. The tap fails once the finger moves, which leaves the drag to SwipeToDelete.
                         SwipeToDelete(id: row.id, open: $swipedOpen, delete: { deleting = row }) {
                             DeckRowView(row: row, exam: store.examDates[row.id])
+                                .background {
+                                    // the sidebar's deck, marked here too
+                                    if picked?.id == row.id {
+                                        ZStack(alignment: .leading) { Ink.surface; Rectangle().fill(Ink.accentRule).frame(width: 3) }
+                                            .padding(.horizontal, -12)
+                                    }
+                                }
                                 .contentShape(Rectangle())
                                 .onTapGesture { study(row) }
                         }
@@ -267,10 +352,13 @@ private struct DeckRowView: View {
 /// Days studied over the last five weeks, Monday first, this week in the bottom row. No streak number: a missed day is just an empty square.
 struct StudyCalendar: View {
     let studied: Set<Int>
+    /// Anki's today (DeckStore.studyToday): the offsets in `studied` count from it, and before the rollover hour
+    /// it is still yesterday on the wall calendar.
+    var today: Date = .now
 
     var body: some View {
         let cal = Calendar(identifier: .iso8601)
-        let today = cal.startOfDay(for: .now)
+        let today = cal.startOfDay(for: today)
         let weekday = (cal.component(.weekday, from: today) + 5) % 7  // Monday = 0
         let count = studied.filter { $0 > -35 }.count
         VStack(alignment: .trailing, spacing: 6) {
@@ -394,5 +482,15 @@ struct SwipeToDelete<Content: View>: View {
                     }
                 }
         )
+    }
+}
+
+/// The delete-deck warning. With a sync account the deletion does not stay on this device: the next sync carries it
+/// to the server and from there to every other device.
+enum DeleteCopy {
+    static func message(hasChildren: Bool, synced: Bool) -> String {
+        let what = hasChildren ? "Its subdecks, cards and review history" : "Its cards and review history"
+        return synced ? "\(what) are deleted here and, with the next sync, on the server and your other devices. This can't be undone."
+                      : "\(what) are deleted from this device. This can't be undone."
     }
 }

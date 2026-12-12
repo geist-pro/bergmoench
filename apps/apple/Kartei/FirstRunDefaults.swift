@@ -10,7 +10,8 @@ enum FirstRunDefaults {
     /// After that the person's own choice stands: switching it off in Pace is never undone.
     static func enableFsrsOnce(_ backend: Backend) {
         guard backend.config(fsrsKey, as: Bool.self) != true else { return }
-        defer { backend.setConfig(fsrsKey, true) }
+        // If this note cannot be saved, the next launch tries again; switching FSRS on twice changes nothing.
+        defer { try? backend.setConfig(fsrsKey, true) }
         guard let update = try? PaceStore.forUpdate(backend, deck: 1), !update.fsrs else { return }
         let config = update.allConfig.first { $0.config.id == update.currentDeck.configID }?.config ?? update.defaults
         try? PaceStore.write(backend, config: config, fsrs: true, deck: 1, update: update)

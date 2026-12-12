@@ -9,6 +9,9 @@ settings:
   base:
     KARTEI_SIGNING: local
     DEVELOPMENT_TEAM: ""
+    # core/ffi/build.sh builds the Rust core for Apple silicon only (also in the simulator): a simulator build
+    # for Intel could not link it
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
 options:
   bundleIdPrefix: pro.geist
   deploymentTarget:

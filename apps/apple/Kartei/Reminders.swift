@@ -19,7 +19,7 @@ struct ReminderSettings: Codable, Equatable {
         defaults.set(try? JSONEncoder().encode(self), forKey: Self.key(scope))
     }
 
-    private static func key(_ scope: String) -> String { "kartei.reminder.\(scope)" }
+    static func key(_ scope: String) -> String { "kartei.reminder.\(scope)" }
 }
 
 struct PlannedReminder: Equatable {

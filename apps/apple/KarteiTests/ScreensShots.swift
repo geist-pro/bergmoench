@@ -72,11 +72,22 @@ final class ScreensShots: XCTestCase {
         store.load()
         wait(60) { if case .ready = store.phase { return true } else { return false } }
         let backend = try XCTUnwrap(store.backend)
-        if fresh { try Self.addHistory(backend) }
+        if fresh {
+            // an empty folder gets the sample decks first; addHistory needs cards
+            for name in ["sample-01", "sample-02"] {
+                let url = try XCTUnwrap(TempCollection.package(name))
+                var req = Anki_ImportExport_ImportAnkiPackageRequest()
+                req.packagePath = url.path
+                req.options.mergeNotetypes = true
+                let _: Anki_ImportExport_ImportResponse = try backend.call(ImportExportMethods.importAnkiPackage, req)
+            }
+            try Self.addHistory(backend)
+        }
         store.refresh()
         wait(2)
         let prefs = StudyPrefs()
         prefs.load(backend)
+        wait(5, until: { prefs.loaded })
 
         shot("onboarding-welcome", OnboardingView(store: store, prefs: prefs))
         shot("onboarding-setup", OnboardingView(store: store, prefs: prefs, step: .setup))

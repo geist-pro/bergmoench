@@ -76,6 +76,7 @@ final class ThemeShots: XCTestCase {
         wait(2)
         let prefs = StudyPrefs()
         prefs.load(backend)
+        wait(5, until: { prefs.loaded })
 
         // Review fixtures in their own scratch collection: a basic card, a typed answer, image occlusion.
         let col = try TestCollection()
@@ -88,6 +89,7 @@ final class ThemeShots: XCTestCase {
         try col.occlusionNote(hideAll: true)
         let reviewPrefs = StudyPrefs()
         reviewPrefs.load(col.backend)
+        wait(5, until: { reviewPrefs.loaded })
 
         let theme = ThemeStore.shared
         let saved = (theme.family, theme.mode)

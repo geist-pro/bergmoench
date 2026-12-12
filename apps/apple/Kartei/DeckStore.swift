@@ -18,6 +18,8 @@ struct DeckRow: Identifiable {
 extension Array where Element == DeckRow {
     /// The deck "Study now" opens: the first in the list that has something to study today (a parent counts its subdecks).
     var firstToStudy: DeckRow? { first { $0.new + $0.learning + $0.due > 0 } }
+    /// The deck picked in the iPad sidebar, while it is still there.
+    func picked(_ id: Int64?) -> DeckRow? { id.flatMap { id in first { $0.id == id } } }
 }
 
 @Observable
@@ -50,16 +52,36 @@ final class DeckStore {
 
     private(set) var backend: Backend?
     private(set) var mediaFolder: URL?
+    /// True when the collection is not the app's own (a test folder): it then gets its own sync and reminder scope.
+    private(set) var customFolder = false
+    /// When Anki's next day starts (its rollover hour, 4:00 by default), from SchedTimingToday; nil until read.
+    var nextDayAt: Int64?
+    /// Calendar day of Anki's "today": before the rollover hour that is still yesterday.
+    var studyToday: Date { nextDayAt.map { StudyDay.today(nextDayAt: $0) } ?? Calendar.current.startOfDay(for: .now) }
 
-    func load() {
+    @ObservationIgnored private var opening = false
+    /// Exam dates and deck languages are read, changed and written back here, one at a time, so an edit never
+    /// writes back a map that a sync or an earlier edit has since changed.
+    @ObservationIgnored private let configQueue = DispatchQueue(label: "app.kartei.deckconfig")
+
+    /// Sync and reminder key of the app's own collection (Reach.swift: reachScope).
+    static let mainScope = "main"
+
+    /// Open the collection, once. `folder` (tests) replaces the app's own data folder.
+    func load(folder: URL? = nil) {
+        // The scene's .task can run again (a window reopened); a second open of the same collection fails.
+        guard backend == nil, !opening else { return }
+        opening = true
         Task.detached(priority: .userInitiated) { [self] in
             do {
                 let backend = try Backend()
                 var dir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                     .appendingPathComponent("Kartei", isDirectory: true)
+                var custom = false
+                if let folder { dir = folder; custom = true }
                 #if DEBUG
                 // Tests can point each run at its own collection: KARTEI_DATA_DIR=/some/folder
-                if let custom = ProcessInfo.processInfo.environment["KARTEI_DATA_DIR"] { dir = URL(fileURLWithPath: custom, isDirectory: true) }
+                if let path = ProcessInfo.processInfo.environment["KARTEI_DATA_DIR"] { dir = URL(fileURLWithPath: path, isDirectory: true); custom = true }
                 #endif
                 try FileManager.default.createDirectory(at: dir.appendingPathComponent("media"), withIntermediateDirectories: true)
                 var open = Anki_Collection_OpenCollectionRequest()
@@ -76,7 +98,10 @@ final class DeckStore {
                 let exams = Self.loadExams(backend)
                 let languages = Self.loadLanguages(backend)
                 let media = dir.appendingPathComponent("media")
+                let isCustom = custom
                 await MainActor.run {
+                    self.opening = false
+                    self.customFolder = isCustom
                     self.backend = backend
                     self.mediaFolder = media
                     self.rows = rows
@@ -91,21 +116,29 @@ final class DeckStore {
                     #endif
                 }
             } catch {
-                await MainActor.run { self.phase = .failed(error.localizedDescription) }
+                await MainActor.run { self.opening = false; self.phase = .failed(error.localizedDescription) }
             }
         }
     }
 
-    /// Read the deck tree again, after a study session changed the counts.
+    /// Read the deck tree again, after a study session changed the counts or a sync changed anything.
     func refresh() {
         guard let backend else { return }
         Task.detached(priority: .userInitiated) { [self] in
-            guard let tree = try? Self.tree(backend) else { return }
+            let tree: Anki_Decks_DeckTreeNode
+            do { tree = try Self.tree(backend) } catch {
+                await MainActor.run { self.importMessage = "Could not read your decks: \(error.localizedDescription)" }
+                return
+            }
             let rows = Self.flatten(tree)
             let top = tree.children.filter { $0.totalIncludingChildren > 0 }
             let history = Self.history(backend)
+            // A sync can bring exam dates and languages set on another device; read them after any edit still queued.
+            let (exams, languages) = configQueue.sync { (Self.loadExams(backend), Self.loadLanguages(backend)) }
             await MainActor.run {
                 self.apply(history)
+                self.examDates = exams
+                self.deckLanguages = languages
                 self.rows = rows
                 if !self.importedCourses.isEmpty {
                     self.adoptCourseLanguages(self.importedCourses)
@@ -129,17 +162,24 @@ final class DeckStore {
 
     /// Set or clear (nil: automatic) the card language of a top-level deck.
     func setLanguage(_ language: String?, for deck: Int64) {
+        deckLanguages[deck] = language
+        edit(Self.languageKey, deck: deck, to: language, failure: "Could not save the card language")
+    }
+
+    /// Change one deck's entry of a {"deckId": value} map in the collection config. The stored map is read and
+    /// written back in one step on the config queue, so entries that a sync brought in since are kept.
+    private func edit(_ key: String, deck: Int64, to value: String?, failure: String) {
         guard let backend else { return }
-        var languages = deckLanguages
-        languages[deck] = language
-        deckLanguages = languages
-        let map = Dictionary(uniqueKeysWithValues: languages.map { (String($0.key), $0.value) })
-        Task.detached {
-            var req = Anki_Config_SetConfigJsonRequest()
-            req.key = Self.languageKey
-            req.valueJson = (try? JSONSerialization.data(withJSONObject: map)) ?? Data("{}".utf8)
-            req.undoable = false
-            let _: Anki_Generic_Empty? = try? backend.call(ConfigMethods.setConfigJsonNoUndo, req)
+        configQueue.async { [self] in
+            do {
+                var map = try backend.storedConfig(key, as: [String: String].self) ?? [:]
+                map[String(deck)] = value
+                try backend.setConfig(key, map)
+                let (exams, languages) = (Self.loadExams(backend), Self.loadLanguages(backend))
+                DispatchQueue.main.async { self.examDates = exams; self.deckLanguages = languages }
+            } catch {
+                DispatchQueue.main.async { self.importMessage = "\(failure): \(error.localizedDescription)" }
+            }
         }
     }
 
@@ -178,18 +218,8 @@ final class DeckStore {
 
     /// Set or clear (nil) the exam date of a deck.
     func setExam(_ date: Date?, for deck: Int64) {
-        guard let backend else { return }
-        var dates = examDates
-        dates[deck] = date
-        examDates = dates
-        let map = Dictionary(uniqueKeysWithValues: dates.map { (String($0.key), Self.dayFormat.string(from: $0.value)) })
-        Task.detached {
-            var req = Anki_Config_SetConfigJsonRequest()
-            req.key = Self.examKey
-            req.valueJson = (try? JSONSerialization.data(withJSONObject: map)) ?? Data("{}".utf8)
-            req.undoable = false
-            let _: Anki_Generic_Empty? = try? backend.call(ConfigMethods.setConfigJsonNoUndo, req)
-        }
+        examDates[deck] = date
+        edit(Self.examKey, deck: deck, to: date.map { Self.dayFormat.string(from: $0) }, failure: "Could not save the exam date")
     }
 
     /// Bring in course decks shipped with the app (onboarding's course picker, or Home's "Add a course deck").
@@ -266,18 +296,22 @@ final class DeckStore {
     }
     #endif
 
-    struct History { var days: Set<Int> = []; var secondsPerCard: Double?; var retention: Double?; var target: Double? }
+    struct History { var days: Set<Int> = []; var secondsPerCard: Double?; var retention: Double?; var target: Double?; var nextDayAt: Int64? }
 
     private func apply(_ h: History) {
         studiedDays = h.days
         if let s = h.secondsPerCard { secondsPerCard = s }
         retention = h.retention
         if let t = h.target { retentionTarget = t }
+        if let n = h.nextDayAt { nextDayAt = n }
     }
 
     /// Review history from Anki's stats service: which days had answers, average answer time, true retention.
     private static func history(_ backend: Backend) -> History {
         var h = History()
+        // The day offsets below count Anki's days, which start at its rollover hour, not at midnight.
+        let timing: Anki_Scheduler_SchedTimingTodayResponse? = try? backend.call(SchedulerMethods.schedTimingToday)
+        h.nextDayAt = timing?.nextDayAt
         var req = Anki_Stats_GraphsRequest()
         req.search = ""
         req.days = 35

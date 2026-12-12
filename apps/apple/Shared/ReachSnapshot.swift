@@ -28,6 +28,9 @@ struct ReachSnapshot: Codable, Equatable {
     /// The look chosen in the app ("gruvbox", "geist"). Optional so snapshots written before themes still decode;
     /// those draw in the default family.
     var family: String?
+    /// Anki's rollover hour (4 by default): `studied` holds Anki's days, which start then, not at midnight.
+    /// Optional so older snapshots still decode; those count from midnight.
+    var rollover: Int? = nil
 
     var themeFamily: ThemeFamily { family.flatMap(ThemeFamily.init) ?? Palette.defaultFamily }
 
@@ -39,7 +42,8 @@ struct ReachSnapshot: Codable, Equatable {
 
     /// Studied days as offsets from `date` (0 = that day, -1 = the day before), the form `StudyCalendar` uses.
     func studiedOffsets(relativeTo date: Date, calendar: Calendar = .current) -> Set<Int> {
-        let start = calendar.startOfDay(for: date)
+        // Before the rollover hour Anki's today is still the previous calendar day.
+        let start = calendar.startOfDay(for: calendar.date(byAdding: .hour, value: -(rollover ?? 0), to: date) ?? date)
         var out: Set<Int> = []
         for key in studied {
             guard let d = Self.parseDay(key, calendar: calendar) else { continue }

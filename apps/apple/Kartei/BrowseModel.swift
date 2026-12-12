@@ -103,6 +103,23 @@ struct BrowseRow: Equatable {
 /// Browse: search cards with Anki's own search, list them by due date, act on them.
 @Observable
 final class BrowseModel {
+    /// The search for one deck and its subdecks. The home list shows each deck by its own name under its parent;
+    /// Anki's search needs the whole path, quoted, with its wildcards `_` and `*` taken literally.
+    static func deckQuery(_ id: Int64, in rows: [DeckRow]) -> String? {
+        var path: [String] = []
+        var found: [String]?
+        for row in rows {
+            path = Array(path.prefix(row.depth)) + [row.name]
+            if row.id == id { found = path; break }
+        }
+        guard let found else { return nil }
+        var name = found.joined(separator: "::")
+        for (from, to) in [("\\", "\\\\"), ("\"", "\\\""), ("_", "\\_"), ("*", "\\*")] {
+            name = name.replacingOccurrences(of: from, with: to)
+        }
+        return "deck:\"\(name)\""
+    }
+
     var text = ""
     var filter: BrowseFilter?
     private(set) var ids: [Int64] = []
@@ -207,18 +224,29 @@ final class BrowseModel {
         let current = rows[cid]?.flag ?? 0
         let value = current == flag ? 0 : flag
         rows[cid]?.flag = value
-        Task.detached {
+        Task.detached { [self] in
             var req = Anki_Cards_SetFlagRequest()
             req.cardIds = [cid]
             req.flag = UInt32(value)
-            let _: Anki_Collection_OpChangesWithCount? = try? backend.call(CardsMethods.setFlag, req)
+            do {
+                let _: Anki_Collection_OpChangesWithCount = try backend.call(CardsMethods.setFlag, req)
+            } catch {
+                await MainActor.run {
+                    self.rows[cid]?.flag = current
+                    self.message = "Could not flag the card: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
     func setSuspended(_ suspend: Bool, _ cids: [Int64]) {
         guard let backend else { return }
         Task.detached { [self] in
-            try? Self.setSuspended(backend, suspend, cids)
+            do { try Self.setSuspended(backend, suspend, cids) } catch {
+                let what = suspend ? "suspend" : "restore"
+                await MainActor.run { self.message = "Could not \(what) \(cids.count == 1 ? "the card" : "the cards"): \(error.localizedDescription)" }
+                return
+            }
             let timing: Anki_Scheduler_SchedTimingTodayResponse? = try? backend.call(SchedulerMethods.schedTimingToday)
             var loaded: [Int64: BrowseRow] = [:]
             for cid in cids { if let row = try? Self.row(backend, cid, timing) { loaded[cid] = row } }

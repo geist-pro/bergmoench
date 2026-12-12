@@ -438,8 +438,8 @@ final class StudyBackendTests: XCTestCase {
         let nid = try f.note("Basic", ["What did Cepeda et al. (2008) vary?", "The gap between study sessions, against the test delay."], deck: exam)
         var due = Anki_Scheduler_SetDueDateRequest(); due.cardIds = try f.cards("nid:\(nid)"); due.days = "0"
         let _: Anki_Collection_OpChanges = try f.backend.call(SchedulerMethods.setDueDate, due)
-        f.backend.setConfig(StudyPrefs.onboardedKey, true)
-        f.backend.setConfig(StudyPrefs.detailKey, ProcessInfo.processInfo.environment["KARTEI_STUDY_DETAIL"] ?? "simple")
+        try f.backend.setConfig(StudyPrefs.onboardedKey, true)
+        try f.backend.setConfig(StudyPrefs.detailKey, ProcessInfo.processInfo.environment["KARTEI_STUDY_DETAIL"] ?? "simple")
         print("fixture decks: typed \(typed) audio \(audio) io \(io) exam \(exam)")
     }
 }

@@ -268,32 +268,68 @@ final class PaceStore {
 
     /// Fit FSRS parameters to this preset's reviews (Anki's "Optimize"). Keeps the old ones if there are too few reviews.
     func fit() {
-        guard let backend, let preset else { return }
-        fitting = true
-        fitMessage = nil
-        let current = config.config.fsrsParams6, relearn = UInt32(config.config.relearnSteps.count)
-        let search = config.config.paramSearch.isEmpty ? Self.presetSearch(preset.name) : config.config.paramSearch
+        guard let backend, let started = startFit() else { return }
         Task.detached(priority: .userInitiated) { [self] in
             var req = Anki_Scheduler_ComputeFsrsParamsRequest()
-            req.search = search
-            req.currentParams = current
-            req.numOfRelearningSteps = relearn
+            req.search = started.search
+            req.currentParams = started.current
+            req.numOfRelearningSteps = started.relearn
             let result: Result<Anki_Scheduler_ComputeFsrsParamsResponse, Error> = Result { try backend.call(SchedulerMethods.computeFsrsParams, req) }
-            await MainActor.run {
-                self.fitting = false
-                switch result {
-                case .success(let r):
-                    if r.params.isEmpty || r.params == current {
-                        self.fitMessage = r.fsrsItems == 0 ? "No reviews to fit yet. The defaults stay." : "Fitted on \(r.fsrsItems) reviews; the current parameters already fit best."
-                    } else {
-                        self.config.config.fsrsParams6 = r.params
-                        self.fitMessage = "Fitted on \(r.fsrsItems) reviews."
-                        self.save(debounce: false)
+            await MainActor.run { self.finishFit(result, started: started) }
+        }
+    }
+
+    /// What a fit was started on.
+    struct FitStart {
+        let preset: Int64
+        let deck: Int64
+        let current: [Float]
+        let relearn: UInt32
+        let search: String
+    }
+
+    func startFit() -> FitStart? {
+        guard let preset, let deck = preset.decks.first else { return nil }
+        fitting = true
+        fitMessage = nil
+        return FitStart(preset: preset.id, deck: deck, current: config.config.fsrsParams6, relearn: UInt32(config.config.relearnSteps.count),
+                        search: config.config.paramSearch.isEmpty ? Self.presetSearch(preset.name) : config.config.paramSearch)
+    }
+
+    /// A fit takes a while and the person may pick another preset meanwhile: the parameters go to the preset the
+    /// fit was started for, never to whichever is selected when it finishes.
+    func finishFit(_ result: Result<Anki_Scheduler_ComputeFsrsParamsResponse, Error>, started: FitStart) {
+        let current = started.current
+        fitting = false
+        switch result {
+        case .success(let r):
+            if r.params.isEmpty || r.params == current {
+                fitMessage = r.fsrsItems == 0 ? "No reviews to fit yet. The defaults stay." : "Fitted on \(r.fsrsItems) reviews; the current parameters already fit best."
+            } else if started.preset == selected {
+                config.config.fsrsParams6 = r.params
+                fitMessage = "Fitted on \(r.fsrsItems) reviews."
+                save(debounce: false)
+            } else if let backend {
+                let name = presets.first { $0.id == started.preset }?.name ?? "the other preset"
+                Task.detached(priority: .userInitiated) { [self] in
+                    let message: String
+                    do {
+                        // Read that preset fresh and change only its parameters.
+                        let u = try Self.forUpdate(backend, deck: started.deck)
+                        guard var config = u.allConfig.first(where: { $0.config.id == started.preset })?.config else {
+                            throw BackendFailure(message: "the preset is gone")
+                        }
+                        config.config.fsrsParams6 = r.params
+                        try Self.write(backend, config: config, fsrs: u.fsrs, deck: started.deck, update: u)
+                        message = "Fitted \(name) on \(r.fsrsItems) reviews."
+                    } catch {
+                        message = "Fitted, but \(name) could not be saved: \(error.localizedDescription)"
                     }
-                case .failure(let e):
-                    self.fitMessage = "Not fitted: \(e.localizedDescription)"
+                    await MainActor.run { self.fitMessage = message }
                 }
             }
+        case .failure(let e):
+            fitMessage = "Not fitted: \(e.localizedDescription)"
         }
     }
 
@@ -343,7 +379,10 @@ final class PaceStore {
     }
 
     /// First run: FSRS on and the chosen new-card limit on every preset in use (Kartei's defaults, docs/science-defaults.md).
+    /// Never on a collection already marked onboarded: one that came down from the sync server while onboarding was
+    /// open keeps the deck options its owner chose, and they are not synced back out changed.
     static func applyStartDefaults(_ backend: Backend, newPerDay: UInt32) throws {
+        guard backend.config(StudyPrefs.onboardedKey, as: Bool.self) != true else { return }
         for preset in try presets(backend) {
             guard let deck = preset.decks.first else { continue }
             let u = try forUpdate(backend, deck: deck)

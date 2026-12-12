@@ -20,7 +20,10 @@ final class ReviewSession {
     var activeQueue = Anki_Scheduler_QueuedCards.Queue.new
     var answered = 0
     var remembered = 0
+    /// True when the last change Anki can undo is this session's own (see `undo`).
     var canUndo = false
+    /// A short note under the progress bar: an undo that could not be done, a flag that did not save.
+    var notice: String?
     /// Anki's flag on the current card: 0 none, 1 red … 7 purple.
     var flag = 0
     let started = Date()
@@ -44,6 +47,10 @@ final class ReviewSession {
     var progress: Double { answered + remaining == 0 ? 1 : Double(answered) / Double(answered + remaining) }
     var minutesSpent: Int { max(1, Int((Date().timeIntervalSince(started) + 30) / 60)) }
 
+    /// The card on screen, and the backend that can tell about it (the iPad's side panel shows its history).
+    var currentCardID: Int64? { current?.card.id }
+    var statsBackend: Backend { backend }
+
     var isQuestion: Bool { if case .question = phase { true } else { false } }
     var isAnswer: Bool { if case .answer = phase { true } else { false } }
     /// The tags the replay button plays on the side being shown.
@@ -65,6 +72,13 @@ final class ReviewSession {
     private var deckNames: [Int64: String] = [:]
     private var deckOptions: [Int64: (autoplay: Bool, replayQuestion: Bool)] = [:]
     private var audio: CardAudioOutput?
+    /// The session's own undoable changes, newest last, with what each one counted. Only touched on `work`.
+    private enum Step { case answer(remembered: Bool), putAway, flag }
+    private var steps: [Step] = []
+    /// Anki's undo step counter right after this session's last change. Anything else that changes the collection
+    /// as an undoable step (a flag in the browser, an import) moves it on; a sync or a settings write empties Anki's
+    /// undo queue. Either way the top of the queue is then not this session's, and undo leaves it alone.
+    private var undoCounter: UInt32?
     /// Stands in for "today" in tests.
     var now: () -> Date = { Date() }
 
@@ -165,10 +179,12 @@ final class ReviewSession {
             answer.answeredAtMillis = Int64(Date().timeIntervalSince1970 * 1000)
             answer.millisecondsTaken = taken
             let _: Anki_Collection_OpChanges = try self.backend.call(SchedulerMethods.answerCard, answer)
+            let undoable = self.record(.answer(remembered: rating != .forgot))
             DispatchQueue.main.sync {
                 self.answered += 1
                 if rating != .forgot { self.remembered += 1 }
-                self.canUndo = true
+                self.canUndo = undoable
+                self.notice = nil
             }
         }
     }
@@ -176,14 +192,36 @@ final class ReviewSession {
     /// Set or clear (same flag again) the current card's flag. Stays on the card in Anki too.
     func setFlag(_ value: Int) {
         guard let card = current else { return }
+        let before = flag
         let newFlag = flag == value ? 0 : value
         flag = newFlag
         work.async {
             var req = Anki_Cards_SetFlagRequest()
             req.cardIds = [card.card.id]
             req.flag = UInt32(newFlag)
-            let _: Anki_Collection_OpChangesWithCount? = try? self.backend.call(CardsMethods.setFlag, req)
+            do {
+                let _: Anki_Collection_OpChangesWithCount = try self.backend.call(CardsMethods.setFlag, req)
+                let undoable = self.record(.flag)
+                DispatchQueue.main.async { self.canUndo = undoable }
+            } catch {
+                DispatchQueue.main.async {
+                    if self.current?.card.id == card.card.id { self.flag = before }
+                    self.notice = "Could not flag the card: \(error.localizedDescription)"
+                }
+            }
         }
+    }
+
+    /// Note one of the session's own changes as the top of Anki's undo queue. Call on `work`, right after the change.
+    private func record(_ step: Step) -> Bool {
+        guard let status: Anki_Collection_UndoStatus = try? backend.call(CollectionMethods.getUndoStatus) else {
+            steps = []
+            undoCounter = nil
+            return false
+        }
+        steps.append(step)
+        undoCounter = status.lastStep
+        return true
     }
 
     /// Bury until tomorrow, or suspend until brought back in the browser. Either way the next card follows.
@@ -196,18 +234,59 @@ final class ReviewSession {
             req.cardIds = [card.card.id]
             req.mode = suspend ? .suspend : .buryUser
             let _: Anki_Collection_OpChangesWithCount = try self.backend.call(SchedulerMethods.buryOrSuspendCards, req)
-            DispatchQueue.main.sync { self.canUndo = true }
+            let undoable = self.record(.putAway)
+            DispatchQueue.main.sync { self.canUndo = undoable }
         }
     }
 
+    /// Take back the session's last change, and only that: if anything else changed the collection since (Anki
+    /// undoes whatever is on top of its queue), say so instead. A failed undo is a note; the session goes on.
     func undo() {
         guard canUndo else { return }
-        stopAudio()
-        perform {
-            let _: Anki_Collection_OpChangesAfterUndo = try self.backend.call(CollectionMethods.undo)
-            DispatchQueue.main.sync {
-                self.answered = max(0, self.answered - 1)
-                self.canUndo = false
+        work.async {
+            do {
+                let status: Anki_Collection_UndoStatus = try self.backend.call(CollectionMethods.getUndoStatus)
+                guard let step = self.steps.last, !status.undo.isEmpty, status.lastStep == self.undoCounter else {
+                    self.steps = []
+                    DispatchQueue.main.async {
+                        self.canUndo = false
+                        self.notice = "Nothing to undo here: the collection changed since (a sync, an import or a setting)."
+                    }
+                    return
+                }
+                DispatchQueue.main.sync { self.stopAudio() }
+                let _: Anki_Collection_OpChangesAfterUndo = try self.backend.call(CollectionMethods.undo)
+                self.steps.removeLast()
+                // Undoing is itself a step: what is on top now is the session's previous change.
+                self.undoCounter = (try? self.backend.call(CollectionMethods.getUndoStatus) as Anki_Collection_UndoStatus)?.lastStep
+                let more = !self.steps.isEmpty
+                switch step {
+                case .flag:
+                    // Only the flag changes; the card and the side shown stay.
+                    let id = DispatchQueue.main.sync { self.current?.card.id }
+                    var cid = Anki_Cards_CardId()
+                    cid.cid = id ?? 0
+                    let card: Anki_Cards_Card? = id == nil ? nil : try? self.backend.call(CardsMethods.getCard, cid)
+                    DispatchQueue.main.async {
+                        if let card { self.flag = Int(card.flags & 0b111) }
+                        self.canUndo = more
+                    }
+                case .answer(let remembered):
+                    DispatchQueue.main.sync {
+                        self.answered = max(0, self.answered - 1)
+                        if remembered { self.remembered = max(0, self.remembered - 1) }
+                        self.canUndo = more
+                    }
+                    try self.loadNext()
+                case .putAway:
+                    DispatchQueue.main.sync { self.canUndo = more }
+                    try self.loadNext()
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.canUndo = false
+                    self.notice = "Could not undo: \(error.localizedDescription)"
+                }
             }
         }
     }

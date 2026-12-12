@@ -18,6 +18,8 @@ final class TouchPrefs {
     var haptics: Bool { didSet { defaults.set(haptics, forKey: "kartei.touch.haptics") } }
     /// How many answers have shown the swipe hint; it shows for the first `hintAnswers`.
     var hintsShown: Int { didSet { defaults.set(hintsShown, forKey: "kartei.touch.hints") } }
+    /// How a review uses a wide iPad screen.
+    var reviewLayout: ReviewLayout { didSet { defaults.set(reviewLayout.rawValue, forKey: "kartei.review.layout") } }
     static let hintAnswers = 3
 
     init(defaults: UserDefaults = .standard) {
@@ -29,6 +31,7 @@ final class TouchPrefs {
         tapToReveal = flag("kartei.touch.tap", true)
         haptics = flag("kartei.touch.haptics", true)
         hintsShown = defaults.integer(forKey: "kartei.touch.hints")
+        reviewLayout = defaults.string(forKey: "kartei.review.layout").flatMap(ReviewLayout.init(rawValue:)) ?? .panel
     }
 
     var showHint: Bool { swipeToGrade && hintsShown < Self.hintAnswers }
@@ -96,9 +99,39 @@ struct TouchSection: View {
                 .disabled(!touch.swipeToGrade)
             toggle("Tap the card to show the answer", "Swipes before the answer do nothing", isOn: Bindable(touch).tapToReveal)
             toggle("Haptic tick at the grading point", nil, isOn: Bindable(touch).haptics)
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .pad { reviewLayouts.padding(.top, 24) }
+            #endif
             Meta(prefs.detail == .full ? "Undo brings back the last card from any gesture. Right always means remembered, whichever hand you use."
                                        : "You are in Simple detail, so up and down do nothing. Undo brings back the last card from any gesture.")
                 .padding(.top, 16)
+        }
+    }
+
+    /// How a review uses the iPad's width. Also in a review's card actions, to switch on the spot.
+    private var reviewLayouts: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Review on iPad").font(Type.body(13, 500)).foregroundStyle(Ink.muted).frame(minHeight: 28)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(ReviewLayout.allCases) { layout in
+                Button { touch.reviewLayout = layout } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(layout.title).font(Type.body(16, 500)).foregroundStyle(Ink.text)
+                            Text(layout.detail).font(Type.body(13)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        if touch.reviewLayout == layout {
+                            Image(systemName: "checkmark").font(Type.symbol(16, .semibold)).foregroundStyle(Ink.accent)
+                        }
+                    }
+                    .padding(.vertical, 10).frame(minHeight: 56).contentShape(Rectangle())
+                    .overlay(alignment: .bottom) { Rule() }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(touch.reviewLayout == layout ? [.isButton, .isSelected] : .isButton)
+            }
+            Meta("Card and panel needs a landscape iPad or a large one; on a narrow screen the card shows alone.").padding(.top, 10)
         }
     }
 

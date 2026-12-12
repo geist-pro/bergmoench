@@ -24,6 +24,7 @@ struct StudySection: View {
             OptionRow(title: DetailCopy.simpleTitle, detail: DetailCopy.simple, selected: prefs.detail == .simple) { prefs.setDetail(.simple) }
             OptionRow(title: DetailCopy.fullTitle, detail: DetailCopy.full, selected: prefs.detail == .full) { prefs.setDetail(.full) }
             Meta(DetailCopy.evidence).padding(.top, 8)
+            if let problem = prefs.problem { Meta(problem).padding(.top, 8) }
         }
     }
 }

@@ -26,6 +26,7 @@ struct AppShell: View {
     @State private var firstSessionDeck: Int64?
     /// Card language of the deck being studied (DeckStore.language), for the card page.
     @State private var studyLanguage: String?
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         Group {
@@ -48,18 +49,24 @@ struct AppShell: View {
                     session = ReviewSession(backend: backend, deckID: deck, deckName: CourseCatalogue.firstSessionName, exams: store.examDates)
                 }
             } else {
-                tabs {
-                    Group {
-                        switch router.tab {
-                        case .decks: HomeView(store: store, study: study).frame(maxWidth: Self.pageWidth).frame(maxWidth: .infinity)
-                        case .browse: BrowseView(store: store, study: study)
-                        case .stats: StatsView(store: store)
-                        case .settings: SettingsView(store: store, prefs: prefs)
+                // A wide iPad gets a sidebar in place of the tab bar; a phone, a narrow window and the Mac keep theirs.
+                GeometryReader { geo in
+                    if WideLayout.sidebar(width: geo.size.width, regular: WideLayout.regular(sizeClass)) {
+                        HStack(spacing: 0) {
+                            if router.sidebarHidden {
+                                // hidden: a narrow rail keeps the way back (and Control-Command-S)
+                                SidebarToggle(router: router).padding(.top, 4).padding(.horizontal, 8)
+                                    .frame(maxHeight: .infinity, alignment: .top)
+                            } else {
+                                LibrarySidebar(store: store, router: router).frame(width: 280)
+                                    .transition(.move(edge: .leading))
+                            }
+                            Rectangle().fill(Ink.rule).frame(width: 1).ignoresSafeArea()
+                            screen(wide: true)
                         }
+                    } else {
+                        tabs { screen(wide: false) }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // Views read Ink through Observation; the id also rebuilds what caches drawn colours (canvases, web views).
-                    .id("\(ThemeStore.shared.family.rawValue)-\(ThemeStore.shared.mode.rawValue)-\(ReadingPrefs.shared.contrast)")
                 }
                 .background(Ink.bg)
             }
@@ -74,12 +81,14 @@ struct AppShell: View {
             }
         }
         .onChange(of: store.backend == nil) { _, missing in
-            if !missing, let backend = store.backend { prefs.load(backend); applyDefaults(backend) }
+            if !missing, let backend = store.backend { prefs.load(backend) }
         }
-        .onChange(of: prefs.onboarded) { _, done in if done, let backend = store.backend { applyDefaults(backend) } }
+        // Only once the settings are read: before that, onboarded is a placeholder.
+        .onChange(of: prefs.loaded && prefs.onboarded) { _, done in if done, let backend = store.backend { applyDefaults(backend) } }
         .onChange(of: store.rows.map(\.id)) {
             Reach.storeDidUpdate(store)
-            // A full download from the sync server replaces the collection config too.
+            // A full download from the sync server replaces the collection config too (StudyPrefs.load keeps
+            // someone who finished onboarding out of it).
             if let backend = store.backend { prefs.load(backend) }
         }
         .onChange(of: store.studiedDays) { Reach.storeDidUpdate(store) }
@@ -98,6 +107,17 @@ struct AppShell: View {
         }
         // Screenshot hook: switch the mode a few seconds after launch, the way a tap in Appearance would.
         .task {
+            #if os(iOS)
+            // Screenshot hook: KARTEI_TEST_LANDSCAPE=1 turns an iPad to landscape (a headless simulator cannot be rotated).
+            if ProcessInfo.processInfo.environment["KARTEI_TEST_LANDSCAPE"] != nil {
+                try? await Task.sleep(for: .seconds(1))
+                if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { error in
+                        print("KARTEI_TEST_LANDSCAPE: \(error.localizedDescription)")
+                    }
+                }
+            }
+            #endif
             if let raw = ProcessInfo.processInfo.environment["KARTEI_TEST_SWITCH_MODE"], let mode = ThemeMode(rawValue: raw) {
                 try? await Task.sleep(for: .seconds(4))
                 ThemeStore.shared.mode = mode
@@ -134,6 +154,23 @@ struct AppShell: View {
         #endif
     }
 
+    private func screen(wide: Bool) -> some View {
+        Group {
+            switch router.tab {
+            case .decks:
+                HomeView(store: store, study: study, wide: wide, picked: wide ? store.rows.picked(router.homeDeck) : nil,
+                         unpick: { router.homeDeck = nil })
+                    .frame(maxWidth: Self.pageWidth).frame(maxWidth: .infinity)
+            case .browse: BrowseView(store: store, study: study, deck: router.browseDeck)
+            case .stats: StatsView(store: store)
+            case .settings: SettingsView(store: store, prefs: prefs)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Views read Ink through Observation; the id also rebuilds what caches drawn colours (canvases, web views).
+        .id("\(ThemeStore.shared.family.rawValue)-\(ThemeStore.shared.mode.rawValue)-\(ReadingPrefs.shared.contrast)")
+    }
+
     /// Home keeps a readable column in a wide window; the phone uses its whole width.
     private static var pageWidth: CGFloat {
         #if os(macOS)
@@ -150,7 +187,7 @@ struct AppShell: View {
     }
 
     private func applyDefaults(_ backend: Backend) {
-        guard prefs.onboarded else { return }
+        guard prefs.loaded && prefs.onboarded else { return }
         Task.detached(priority: .utility) { FirstRunDefaults.enableFsrsOnce(backend) }
     }
 

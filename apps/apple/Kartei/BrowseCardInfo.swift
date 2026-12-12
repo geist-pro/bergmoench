@@ -67,6 +67,8 @@ struct CardInfoView: View {
     let backend: Backend?
     let cardID: Int64
     let model: BrowseModel
+    /// Beside the list on a wide iPad: no back button, the list stays where it is.
+    var embedded = false
     let close: () -> Void
 
     @State private var stats: Anki_Stats_CardStatsResponse?
@@ -75,7 +77,7 @@ struct CardInfoView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenNav(title: "Card info", back: close)
+            if !embedded { ScreenNav(title: "Card info", back: close) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let stats {
@@ -274,7 +276,7 @@ struct RecallChart: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Estimated recall over time")
-        .accessibilityValue("Now \(Int(((points.last?.r ?? 0) * 100).rounded())) percent. Forgotten \(points.filter(\.miss).count) times.")
+        .accessibilityValue("Now \(Int(((points.last?.r ?? 0) * 100).rounded())) percent, target \(Int((target * 100).rounded())) percent. Forgotten \(points.filter(\.miss).count) times.")
     }
 
     private var startLabel: String {

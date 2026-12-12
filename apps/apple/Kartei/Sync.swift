@@ -223,7 +223,8 @@ final class SyncController {
     }
     #endif
 
-    private var lastKey: String { "kartei.sync.last.\(scope)" }
+    private var lastKey: String { Self.lastKey(scope) }
+    nonisolated static func lastKey(_ scope: String) -> String { "kartei.sync.last.\(scope)" }
 
     private func observeForeground() {
         guard observers.isEmpty else { return }
@@ -240,7 +241,39 @@ final class SyncController {
                 self.sync()
             }
         })
+        #if os(iOS)
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pushOnLeaving() }
+        })
+        #endif
     }
+
+    #if os(iOS)
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    /// Leaving the app: send what was studied to the server, so the next device opened already has it. iOS suspends
+    /// the app soon after, so the sync runs as a background task; if time runs out it is stopped cleanly. Not while a
+    /// review is open: a sync must not change the card the learner comes back to.
+    private func pushOnLeaving() {
+        guard account != nil, !pausedForReview, backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Sync") { [weak self] in
+            MainActor.assumeIsolated {
+                if let backend = self?.store?.backend { Task.detached { try? backend.run(SyncMethods.abortSync) } }
+                self?.endBackgroundTask()
+            }
+        }
+        if !isBusy { sync() }  // a sync already running just gets the extra time
+        if !isBusy { endBackgroundTask() }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+    #else
+    private func endBackgroundTask() {}
+    #endif
 
     // MARK: - Login
 
@@ -283,12 +316,15 @@ final class SyncController {
     }
 
     func logout() {
-        try? keychain.remove(scope)
         account = nil
         lastSync = nil
         serverMessage = nil
         defaults.removeObject(forKey: lastKey)
         status = .idle
+        do { try keychain.remove(scope) } catch {
+            // This session is logged out either way; say that the next launch may find the old login again.
+            status = .failed("Logged out, but the saved login could not be removed from the Keychain: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Sync
@@ -314,6 +350,7 @@ final class SyncController {
                     await MainActor.run {
                         self.pendingMediaUsn = out.serverMediaUsn
                         self.status = .needsChoice
+                        self.endBackgroundTask()
                         #if DEBUG
                         if let upload = self.testChoice { self.resolveFullSync(upload: upload) }
                         #endif
@@ -359,12 +396,39 @@ final class SyncController {
         status = .needsChoice
     }
 
+    /// Anki's own collection backup (a .colpkg) into `folder`. Anki thins the folder to its usual limits (a dozen
+    /// daily, ten weekly, nine monthly backups), so it keeps the last few without growing forever.
+    nonisolated static func backup(_ backend: Backend, to folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var req = Anki_Collection_CreateBackupRequest()
+        req.backupFolder = folder.path
+        req.force = true
+        req.waitForCompletion = true
+        let _: Anki_Generic_Bool = try backend.call(CollectionMethods.createBackup, req)
+    }
+
+    /// Where backups go: a folder next to the collection.
+    private var backupFolder: URL? { store?.dataFolder?.appendingPathComponent("backups", isDirectory: true) }
+
     nonisolated private func runFull(_ backend: Backend, auth: Anki_Sync_SyncAuth, upload: Bool, mediaUsn: Int32?) async throws {
+        if !upload, let folder = await backupFolder {
+            // A download replaces everything on this device; keep a copy to go back to. No download without one.
+            await MainActor.run { self.status = .working("Backing up this device") }
+            try Self.backup(backend, to: folder)
+            await MainActor.run { self.status = .working("Downloading from server") }
+        }
         var req = Anki_Sync_FullUploadOrDownloadRequest()
         req.auth = auth
         req.upload = upload
         if let mediaUsn { req.serverUsn = mediaUsn }
         let _: Anki_Generic_Empty = try backend.call(SyncMethods.fullUploadOrDownload, req)
+        if !upload {
+            // The server's collection was set up elsewhere: it must not go through onboarding's start defaults.
+            try? StudyPrefs.markOnboarded(backend)
+        }
+        // The backend starts media itself only when it knows the server's media state; a one-way sync asked for
+        // from Settings does not, so start media here.
+        if mediaUsn == nil { let _: Anki_Generic_Empty = try backend.call(SyncMethods.syncMedia, auth) }
         try await waitForMedia(backend)
     }
 
@@ -380,6 +444,7 @@ final class SyncController {
     }
 
     private func finish(_ error: Error?) {
+        defer { endBackgroundTask() }
         if let error {
             let text = SyncText.plain(error.localizedDescription)
             status = .failed(text)

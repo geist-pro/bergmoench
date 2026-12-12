@@ -168,17 +168,22 @@ final class CardSchemeHandler: NSObject, WKURLSchemeHandler {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
-        let types = ["ttf": "font/ttf", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "svg": "image/svg+xml", "webp": "image/webp", "mp3": "audio/mpeg", "css": "text/css", "js": "text/javascript"]
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
-            "Content-Type": types[file.pathExtension.lowercased()] ?? "application/octet-stream",
-            "Content-Length": "\(data.count)", "Access-Control-Allow-Origin": "*",
-        ])!
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: Self.headers(for: url, type: file.pathExtension, length: data.count))!
         task.didReceive(response)
         task.didReceive(data)
         task.didFinish()
     }
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+
+    static func headers(for url: URL, type: String, length: Int) -> [String: String] {
+        let types = ["ttf": "font/ttf", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "svg": "image/svg+xml", "webp": "image/webp", "mp3": "audio/mpeg", "css": "text/css", "js": "text/javascript"]
+        var headers = ["Content-Type": types[type.lowercased()] ?? "application/octet-stream", "Content-Length": "\(length)"]
+        // The card page (origin kartei://media) loads the app's fonts from kartei://app, a cross-origin load that
+        // needs this header. Those files are public; the collection's own media is never offered to other origins.
+        if url.host == "app" { headers["Access-Control-Allow-Origin"] = "*" }
+        return headers
+    }
 
     /// A file directly inside the media folder, or nil. The name comes from the card's HTML, which an imported
     /// deck controls: a decoded "../collection.anki2" must not reach the collection next to the folder.
@@ -220,7 +225,7 @@ struct CardWebView {
     /// Room kept free under the page for a bar that floats over it: a short card ends above the bar, a long one scrolls under.
     var bottomInset: CGFloat = 0
 
-    final class Coordinator: NSObject, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let handler = CardSchemeHandler()
         var shown = ""
         var onMessage: (String) -> Void = { _ in }
@@ -232,18 +237,37 @@ struct CardWebView {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             if let text = message.body as? String { onMessage(text) }
         }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            switch CardNavigation.policy(for: action.request.url, linkActivated: action.navigationType == .linkActivated) {
+            case .allow: decisionHandler(.allow)
+            case .cancel: decisionHandler(.cancel)
+            case .openOutside:
+                decisionHandler(.cancel)
+                if let url = action.request.url {
+                    #if os(iOS)
+                    UIApplication.shared.open(url)
+                    #else
+                    NSWorkspace.shared.open(url)
+                    #endif
+                }
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     fileprivate func makeWeb(_ context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        // A card page keeps nothing between cards: no cookies, storage or cache on disk.
+        config.websiteDataStore = .nonPersistent()
         context.coordinator.handler.mediaFolder = mediaFolder
         config.setURLSchemeHandler(context.coordinator.handler, forURLScheme: "kartei")
         // Weak proxy: the content controller retains its handlers, and the coordinator owns nothing of the web view.
         config.userContentController.add(WeakMessageHandler(context.coordinator), name: "kartei")
         context.coordinator.onMessage = onMessage
         let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
         #if os(iOS)
         web.isOpaque = false
         web.backgroundColor = .clear
@@ -338,3 +362,20 @@ extension CardWebView: NSViewRepresentable {
     func updateNSView(_ web: WKWebView, context: Context) { update(web, context) }
 }
 #endif
+
+/// Where a card page may go. A deck's HTML is not ours: it must not take the page somewhere else (a script setting
+/// location, a form) or turn the card into a web page. Only the card itself loads (kartei://, and about:blank or
+/// about:srcdoc frames that templates use); a tapped web link opens in the browser instead.
+enum CardNavigation {
+    enum Policy { case allow, openOutside, cancel }
+
+    static func policy(for url: URL?, linkActivated: Bool) -> Policy {
+        guard let url, let scheme = url.scheme?.lowercased() else { return .cancel }
+        if linkActivated {
+            if scheme == "http" || scheme == "https" { return .openOutside }
+            // An anchor on the card itself (href="#note") scrolls the page; it does not leave it.
+            return scheme == "kartei" && url.host == "media" && url.fragment != nil && ["", "/"].contains(url.path) ? .allow : .cancel
+        }
+        return scheme == "kartei" || scheme == "about" ? .allow : .cancel
+    }
+}

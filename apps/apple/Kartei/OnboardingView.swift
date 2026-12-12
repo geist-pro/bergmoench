@@ -184,9 +184,15 @@ struct OnboardingView: View {
         let course = firstSession ? firstCourse : nil
         if let backend = store.backend {
             Task.detached {
-                try? PaceStore.applyStartDefaults(backend, newPerDay: n)
+                var problem: String?
+                do { try PaceStore.applyStartDefaults(backend, newPerDay: n) } catch {
+                    problem = "Could not set the starting pace: \(error.localizedDescription). It can be set under Settings, Pace."
+                }
                 let deck = course.flatMap { try? CourseCatalogue.makeFirstSession($0, backend: backend) }
+                let note = problem
                 await MainActor.run {
+                    // Home shows this line once onboarding has closed.
+                    if let note { store.importMessage = note }
                     store.refresh()
                     prefs.finishOnboarding()
                     if let deck { startFirstSession(deck) }

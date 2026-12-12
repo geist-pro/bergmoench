@@ -24,9 +24,60 @@ struct ReviewView: View {
     /// Height of the controls that float over the card on iOS; the card keeps this much room free at its end.
     @State private var floatHeight: CGFloat = 0
     private var reading = ReadingPrefs.shared
-
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
+        GeometryReader { geo in
+            arranged(WideLayout.review(touch.reviewLayout, width: geo.size.width, regular: WideLayout.regular(sizeClass)), width: geo.size.width)
+        }
+        .background(Ink.bg)
+        .overlay { if actions && !popoverActions { actionSheet } }
+        .task {
+            session.attach(audio: CardAudioPlayer(mediaFolder: mediaFolder))
+            session.start()
+        }
+        .onDisappear { session.stopAudio() }
+    }
+
+    /// The phone's single column, or on a wide iPad one of the layouts picked under Touch controls.
+    @ViewBuilder private func arranged(_ arrangement: WideLayout.Review, width: CGFloat) -> some View {
+        switch arrangement {
+        case .phone:
+            column.frame(maxWidth: Self.readingWidth).frame(maxWidth: .infinity)
+        case .focus:
+            column.frame(maxWidth: 860).frame(maxWidth: .infinity)
+        case .panel:
+            HStack(spacing: 0) {
+                column
+                if inSession {
+                    Rectangle().fill(Ink.rule).frame(width: 1).ignoresSafeArea()
+                    ReviewPanel(session: session, secondsPerCard: secondsPerCard).frame(width: 320)
+                }
+            }
+        case .pencil:
+            if inSession {
+                HStack(spacing: 0) {
+                    column.frame(width: max(360, width * 0.42))
+                    #if os(iOS)
+                    // a fresh page for every card, and again after an undo
+                    PencilDesk().id(session.answered).padding(.vertical, 12).padding(.trailing, 20)
+                    #endif
+                }
+            } else {
+                column.frame(maxWidth: 860).frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    /// Cards are coming or on screen (not the end of the session or an error).
+    private var inSession: Bool {
+        switch session.phase {
+        case .done, .failed: false
+        default: true
+        }
+    }
+
+    private var column: some View {
         VStack(spacing: 0) {
             nav
             GeometryReader { geo in
@@ -36,21 +87,18 @@ struct ReviewView: View {
                 }
             }
             .frame(height: 4).padding(.horizontal, 20)
-            .accessibilityLabel("\(session.answered) answered, \(session.remaining) left")
+            // the line under it says the same in words; a 4-point element is too small to find
+            .accessibilityHidden(true)
+            if let notice = session.notice {
+                Text(notice).font(Type.body(13)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 8)
+            }
             switch session.phase {
             case .done: done
             case .failed(let why): message("Something went wrong.", why)
             default: card
             }
         }
-        .frame(maxWidth: Self.readingWidth).frame(maxWidth: .infinity)
-        .background(Ink.bg)
-        .overlay { if actions { actionSheet } }
-        .task {
-            session.attach(audio: CardAudioPlayer(mediaFolder: mediaFolder))
-            session.start()
-        }
-        .onDisappear { session.stopAudio() }
     }
 
     /// A card in a wide Mac window keeps lines a person can read; phones and tablets use their width.
@@ -66,13 +114,20 @@ struct ReviewView: View {
         HStack(spacing: 8) {
             NavCircleButton(symbol: "chevron.left", label: "Back to decks", action: close)
                 .keyboardShortcut(actions ? nil : .cancelAction)
-            Text(session.deckName).font(Type.body(17, 500)).foregroundStyle(Ink.text).lineLimit(1)
+            // a narrow column (beside the Pencil page) shrinks the name a little before it cuts it
+            Text(session.deckName).font(Type.body(17, 500)).foregroundStyle(Ink.text).lineLimit(1).minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
             NavCircleButton(symbol: "arrow.uturn.backward", label: "Undo last answer", enabled: session.canUndo, action: session.undo)
                 .keyboardShortcut("z", modifiers: .command)
             NavCircleButton(symbol: "ellipsis", label: "Card actions", enabled: hasCard) { actions = true }
                 .keyboardShortcut(typingField ? nil : KeyboardShortcut(".", modifiers: []))
                 .background { ankiShortcuts }
+                // iPad: the actions open beside the button, as a menu does, not as a sheet across the screen
+                .popover(isPresented: Binding(get: { actions && popoverActions }, set: { actions = $0 }), arrowEdge: .top) {
+                    actionContent.padding(.horizontal, 20).padding(.vertical, 14).frame(width: 440)
+                        .background(Ink.bg)
+                        .presentationCompactAdaptation(.popover)
+                }
         }
         .padding(.horizontal, 14).padding(.bottom, 8).frame(minHeight: 44)
     }
@@ -264,7 +319,11 @@ struct ReviewView: View {
     private var touchHint: some View {
         HStack(spacing: 8) {
             Label("Forgot", systemImage: "chevron.left").labelStyle(.titleAndIcon).foregroundStyle(Ink.forgot)
-            Text(Type.isLarge ? "or swipe" : "swipe the card, or use the buttons").foregroundStyle(Ink.muted).lineLimit(1).frame(maxWidth: .infinity)
+            ViewThatFits(in: .horizontal) {
+                Text("swipe the card, or use the buttons").lineLimit(1)
+                Text("or swipe").lineLimit(1)
+            }
+            .foregroundStyle(Ink.muted).frame(maxWidth: .infinity)
             HStack(spacing: 4) { Text(prefs.detail == .simple ? "Got it" : "Good"); Image(systemName: "chevron.right") }.foregroundStyle(Ink.text)
         }
         .font(Type.body(13, 500))
@@ -316,14 +375,15 @@ struct ReviewView: View {
         return HStack(spacing: 8) {
             Text(session.remaining > 0 && Type.isLarge ? "\(place) · about \(minutes) min left" : place)
                 .font(Type.body(13)).foregroundStyle(Ink.muted)
-                .accessibilityLabel("Card \(min(session.answered + 1, total)) of \(total), about \(minutes) minutes left")
             flagMark
             Spacer(minLength: 8)
             if session.remaining > 0 && !Type.isLarge {
-                Text("about \(minutes) min left").font(Type.body(13)).foregroundStyle(Ink.muted).accessibilityHidden(true)
+                Text("about \(minutes) min left").font(Type.body(13)).foregroundStyle(Ink.muted)
             }
         }
         .frame(minHeight: 36)
+        // read as the words on screen ("1 of 131, about 18 min left"): a label of its own read differently from what shows
+        .accessibilityElement(children: .combine)
     }
 
     /// Anki desktop's review shortcuts: Ctrl+1…7 toggles a flag, "-" buries, "@" suspends.
@@ -409,17 +469,49 @@ struct ReviewView: View {
             Ink.scrim.ignoresSafeArea().onTapGesture { actions = false }
                 .accessibilityAddTraits(.isButton).accessibilityLabel("Close card actions")
             Button("") { actions = false }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Flag").font(Type.body(13, 500)).foregroundStyle(Ink.muted).frame(minHeight: 24)
-                FlagPicker(flag: session.flag) { session.setFlag($0) }
-                    .padding(.vertical, 8)
-                Rectangle().fill(Ink.rule).frame(height: 1).padding(.top, 6)
-                actionRow("moon", "Bury until tomorrow") { actions = false; session.put(away: false) }
-                actionRow("pause", "Suspend card", detail: "until you bring it back") { actions = false; session.put(away: true) }
-            }
+            actionContent
             .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 28)
             .background(Ink.bg)
             .overlay(alignment: .top) { Rectangle().fill(Ink.accentRule).frame(height: 2) }
+        }
+    }
+
+    @ViewBuilder private var layoutChoices: some View {
+        ForEach(ReviewLayout.allCases) { layout in
+            let on = touch.reviewLayout == layout
+            Button { touch.reviewLayout = layout } label: {
+                Text(layout.title).font(Type.body(14, 500)).foregroundStyle(on ? Ink.bg : Ink.text).fixedSize()
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+                    .background(on ? Ink.text : .clear)
+                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(Ink.control, lineWidth: 1))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        }
+    }
+
+    /// Whether the card actions open as a popover (a regular-width iPad) rather than as a sheet.
+    private var popoverActions: Bool { WideLayout.regular(sizeClass) }
+
+    private var actionContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if WideLayout.regular(sizeClass) {
+                Text("Layout").font(Type.body(13, 500)).foregroundStyle(Ink.muted).frame(minHeight: 24)
+                // three in a row where they fit, else one under the other (the popover is narrow)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { layoutChoices }
+                    VStack(alignment: .leading, spacing: 6) { layoutChoices }
+                }
+                .padding(.vertical, 8)
+                Rectangle().fill(Ink.rule).frame(height: 1).padding(.top, 6).padding(.bottom, 10)
+            }
+            Text("Flag").font(Type.body(13, 500)).foregroundStyle(Ink.muted).frame(minHeight: 24)
+            FlagPicker(flag: session.flag) { session.setFlag($0) }
+                .padding(.vertical, 8)
+            Rectangle().fill(Ink.rule).frame(height: 1).padding(.top, 6)
+            actionRow("moon", "Bury until tomorrow") { actions = false; session.put(away: false) }
+            actionRow("pause", "Suspend card", detail: "until you bring it back") { actions = false; session.put(away: true) }
         }
     }
 
@@ -491,9 +583,10 @@ struct ReviewView: View {
     /// Simple mode (mockups/screens/answer-simple.html): Forgot and Got it, one to two.
     /// Got it sends Good; the keys stay Anki's 1 and 3, and space also means Got it.
     private var simpleBar: some View {
-        HStack(spacing: GlassLook.on ? 2 : 6) {
+        // Got it twice the width of Forgot, within the bar's own width (a column beside a panel or the Pencil page
+        // is narrower than the screen)
+        WeightedRow(weights: GlassLook.on ? [1, 2] : [1, 0, 2], spacing: GlassLook.on ? 2 : 6) {
             grade(GradeCell(.forgot, "Forgot", "1", lead: "back in", big: true))
-                .containerRelativeFrame(.horizontal) { w, _ in max(0, (w - 40) / 3) }
             if !GlassLook.on { Rectangle().fill(Ink.control).frame(width: 1).padding(.vertical, 6).padding(.horizontal, 3) }
             grade(GradeCell(.good, "Got it", "3", lead: "next in", big: true))
                 .background { Button("") { session.answer(.good) }.keyboardShortcut(.space, modifiers: []).opacity(0).accessibilityHidden(true) }

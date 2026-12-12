@@ -7,6 +7,8 @@ import SwiftProtobuf
 
 struct BackendFailure: LocalizedError {
     let message: String
+    /// Anki's error kind, when the backend sent one (e.g. notFoundError for a config key never set).
+    var kind: Anki_Backend_BackendError.Kind? = nil
     var errorDescription: String? { message }
 }
 
@@ -41,7 +43,7 @@ final class Backend: @unchecked Sendable {
         let bytes = result.ptr.map { Data(bytes: $0, count: result.len) } ?? Data()
         guard result.ok else {
             let err = try? Anki_Backend_BackendError(serializedBytes: bytes)
-            throw BackendFailure(message: err?.message ?? "backend error")
+            throw BackendFailure(message: err?.message ?? "backend error", kind: err?.kind)
         }
         return try Output(serializedBytes: bytes)
     }

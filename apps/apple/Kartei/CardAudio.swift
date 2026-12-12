@@ -60,7 +60,7 @@ final class CardAudioPlayer: NSObject, CardAudioOutput, AVAudioPlayerDelegate, A
         let tag = queue.removeFirst()
         switch tag.value {
         case .soundOrVideo(let name):
-            guard let url = mediaFolder?.appendingPathComponent(name), let p = try? AVAudioPlayer(contentsOf: url) else { next(); return }
+            guard let url = mediaFolder.flatMap({ Self.mediaURL(name, in: $0) }), let p = try? AVAudioPlayer(contentsOf: url) else { next(); return }
             p.delegate = self
             player = p
             if !p.play() { next() }
@@ -86,6 +86,9 @@ final class CardAudioPlayer: NSObject, CardAudioOutput, AVAudioPlayerDelegate, A
         }
         return AVSpeechSynthesisVoice(language: bcp47(tag.lang))
     }
+
+    /// A [sound:] name comes from the deck: the same rule as for the card page keeps it inside the media folder.
+    static func mediaURL(_ name: String, in folder: URL) -> URL? { CardSchemeHandler.mediaFile(named: name, in: folder) }
 
     static func bcp47(_ lang: String) -> String { lang.replacingOccurrences(of: "_", with: "-") }
 

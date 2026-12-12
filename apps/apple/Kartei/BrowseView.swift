@@ -12,24 +12,57 @@ struct BrowseView: View {
 
     /// Opens a review session; "Study these as a deck" goes straight into the new filtered deck.
     var study: ((DeckRow) -> Void)? = nil
+    /// The deck picked in the iPad's sidebar: its cards are shown.
+    var deck: Int64?
+    /// The search the sidebar's deck put in, so taking the deck away clears it and nothing typed since.
+    @State private var deckSearch: String?
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
-    init(store: DeckStore, study: ((DeckRow) -> Void)? = nil, model: BrowseModel = BrowseModel()) {
+    init(store: DeckStore, study: ((DeckRow) -> Void)? = nil, deck: Int64? = nil, model: BrowseModel = BrowseModel()) {
         self.study = study
         self.store = store
+        self.deck = deck
         _model = State(initialValue: model)
     }
 
     var body: some View {
-        Group {
-            if let info {
+        GeometryReader { geo in
+            if WideLayout.browseColumns(width: geo.size.width, regular: WideLayout.regular(sizeClass)) == 2 {
+                // A wide iPad: the card beside the list (Mail, Notes); picking another card keeps the list in place.
+                HStack(spacing: 0) {
+                    list.frame(width: min(440, geo.size.width * 0.46))
+                    Rectangle().fill(Ink.rule).frame(width: 1)
+                    if let info {
+                        CardInfoView(backend: store.backend, cardID: info, model: model, embedded: true) { self.info = nil }
+                    } else {
+                        Meta(model.ids.isEmpty ? "" : "Pick a card to see it here.").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            } else if let info {
                 CardInfoView(backend: store.backend, cardID: info, model: model) { self.info = nil }
             } else {
                 list
             }
         }
         .background(Ink.bg)
-        .onAppear { model.attach(store.backend) }
+        .onAppear {
+            model.attach(store.backend)
+            showDeck(deck)
+        }
         .onChange(of: store.backend == nil) { model.attach(store.backend) }
+        .onChange(of: deck) { _, d in showDeck(d) }
+    }
+
+    private func showDeck(_ id: Int64?) {
+        if let id, let query = BrowseModel.deckQuery(id, in: store.rows) {
+            deckSearch = query
+            model.text = query
+            info = nil
+            model.run()
+        } else if id == nil, let previous = deckSearch {
+            deckSearch = nil
+            if model.text == previous { model.text = ""; model.run() }
+        }
     }
 
     private var list: some View {
@@ -142,6 +175,13 @@ struct BrowseView: View {
             LazyVStack(spacing: 0) {
                 ForEach(model.ids, id: \.self) { id in
                     BrowseRowView(row: model.rows[id])
+                        .background(alignment: .leading) {
+                            if info == id {
+                                ZStack(alignment: .leading) { Ink.surface; Rectangle().fill(Ink.accentRule).frame(width: 3) }
+                                    .padding(.horizontal, -8)
+                            }
+                        }
+                        .accessibilityAddTraits(info == id ? .isSelected : [])
                         .onAppear { model.needRow(id) }
                         .onTapGesture { info = id }
                         .accessibilityAddTraits(.isButton)
