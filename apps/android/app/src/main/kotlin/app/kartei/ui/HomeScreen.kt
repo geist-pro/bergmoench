@@ -100,6 +100,8 @@ fun HomeScreen(store: DeckStore, study: (DeckRow) -> Unit) {
             is Phase.Failed -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
                 BasicText("The collection could not be opened.", style = display(22, false))
                 BasicText(phase.why, style = body(13, color = Ink.muted), modifier = Modifier.padding(top = 8.dp))
+                // Often passing (the file was busy); nothing was left half-open, so trying again is safe.
+                KButton("Try again", Modifier.padding(top = 16.dp), onClick = store::retry)
             }
             Phase.Ready -> {
                 examDeck?.let { ExamDialog(store, it) { examDeck = null } }
@@ -117,7 +119,7 @@ fun HomeScreen(store: DeckStore, study: (DeckRow) -> Unit) {
                             BasicText("min", style = display(50, false, Ink.display).copy(fontSize = (50 * hero).sp), modifier = Modifier.alignByBaseline())
                         }
                         // At large font scales the calendar gives its room to the text; Stats has the history.
-                        if (!large) StudyCalendar(store.studiedDays, Modifier.padding(start = 12.dp, bottom = 10.dp))
+                        if (!large) StudyCalendar(store.studiedDays, Modifier.padding(start = 12.dp, bottom = 10.dp), store.today)
                     }
                     val decks = if (store.topLevelDecks == 1) "deck" else "decks"
                     BasicText("today, about ${store.cardsToday} cards across ${store.topLevelDecks} $decks. ${store.new} of them are new.",
@@ -340,8 +342,9 @@ private fun Count(n: Int, color: Color, width: androidx.compose.ui.unit.Dp) {
 
 /** Days studied over the last five weeks, Monday first, this week in the bottom row. No streak number: a missed day is just an empty square. */
 @Composable
-fun StudyCalendar(studied: Set<Int>, modifier: Modifier = Modifier) {
-    val weekday = LocalDate.now().dayOfWeek.value - 1  // Monday = 0
+fun StudyCalendar(studied: Set<Int>, modifier: Modifier = Modifier, today: LocalDate = LocalDate.now()) {
+    // [studied] counts from Anki's today (DeckStore.today), which before the 4 am rollover is still yesterday.
+    val weekday = today.dayOfWeek.value - 1  // Monday = 0
     val shape = RoundedCornerShape(1.dp)
     val count = studied.count { it > -35 }
     val control = Ink.control

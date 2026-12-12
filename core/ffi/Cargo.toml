@@ -14,6 +14,11 @@ anki_proto = { path = "../../spike/anki/rslib/proto" }
 # Anki uses tokio::io helpers but only gets this feature through its own workspace.
 tokio = { version = "1", features = ["io-util"] }
 prost = "0.14"
+# Anki's workspace builds reqwest without any TLS backend, so https sync failed. Turning on rustls with
+# Mozilla's root certificates compiled in gives the same working https on iOS, macOS and Android; the
+# system certificate stores are not reachable the same way on all three. Cargo merges these features
+# into the reqwest that Anki uses.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

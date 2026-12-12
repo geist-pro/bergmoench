@@ -22,6 +22,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,18 +47,29 @@ import app.kartei.ThemePrefs
 
 enum class Tab(val label: String) { Decks("Decks"), Browse("Browse"), Stats("Stats"), Settings("Settings") }
 
+/**
+ * The open study session, kept across configuration changes (dark mode, text size), which recreate the activity.
+ * In plain remember it was dropped there and the learner landed back on the deck list.
+ */
+class ShellModel : ViewModel() {
+    var session by mutableStateOf<ReviewSession?>(null)
+    var firstSessionDeck by mutableStateOf<Long?>(null)
+    override fun onCleared() { session?.close() }
+}
+
 /** Top-level navigation: onboarding on first run, otherwise the four tabs, and the review screen over everything. */
 @Composable
 fun AppShell(store: DeckStore, theme: ThemePrefs) {
-    val prefs = remember { StudyPrefs() }
-    var tab by remember { mutableStateOf(Tab.Decks) }
-    var session by remember { mutableStateOf<ReviewSession?>(null) }
-    var firstSessionDeck by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(store.phase) { if (store.phase == Phase.Ready && !prefs.loaded) store.backend?.let { prefs.load(it) } }
-    // Once onboarded (or for collections that skip it), switch FSRS on a single time.
+    // Read with the collection (and again after a sync), off the main thread; see DeckStore.load.
+    val prefs = store.prefs
+    var tab by rememberSaveable { mutableStateOf(Tab.Decks) }
+    val shell: ShellModel = viewModel()
+    var session by shell::session
+    var firstSessionDeck by shell::firstSessionDeck
+    // Once onboarded (or for collections that skip it), switch FSRS on a single time. A failure is tried again next start.
     LaunchedEffect(prefs.loaded, prefs.onboarded) {
         val backend = store.backend
-        if (prefs.loaded && prefs.onboarded && backend != null) withContext(Dispatchers.IO) { FirstRunDefaults.enableFsrsOnce(backend) }
+        if (prefs.loaded && prefs.onboarded && backend != null) withContext(Dispatchers.IO) { runCatching { FirstRunDefaults.enableFsrsOnce(backend) } }
     }
     LaunchedEffect(store.rows, store.studiedDays) { Reach.storeDidUpdate(store) }
     // A guided first session that was cut short leaves its filtered deck behind; send its cards home.
@@ -72,6 +86,7 @@ fun AppShell(store: DeckStore, theme: ThemePrefs) {
     when {
         current != null -> {
             val close = {
+                current.close()
                 session = null
                 val deck = firstSessionDeck
                 val backend = store.backend

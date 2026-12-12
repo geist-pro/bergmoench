@@ -76,6 +76,8 @@ fun BrowseScreen(store: DeckStore) {
     var filter by remember { mutableStateOf<Insights.Filter?>(Insights.Filter.DueToday) }
     var ids by remember { mutableStateOf<List<Long>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    /** A flag or suspend that did not go through; shown above the list until the next one works. */
+    var actionError by remember { mutableStateOf<String?>(null) }
     var timing by remember { mutableStateOf<Timing?>(null) }
     val rows = remember { mutableStateMapOf<Long, BrowseRow>() }
     var open by remember { mutableStateOf<Long?>(null) }
@@ -105,7 +107,10 @@ fun BrowseScreen(store: DeckStore) {
     }
     fun act(block: (app.kartei.core.Backend) -> Unit, id: Long) {
         val backend = store.backend ?: return
-        scope.launch(Dispatchers.IO) { runCatching { block(backend) }; reload(id); store.refresh() }
+        scope.launch(Dispatchers.IO) {
+            actionError = runCatching { block(backend) }.exceptionOrNull()?.let { "Couldn't change the card: ${it.message ?: it}" }
+            reload(id); store.refresh()
+        }
     }
 
     val current = open
@@ -133,11 +138,12 @@ fun BrowseScreen(store: DeckStore) {
         val list = ids
         val n = list?.size ?: 0
         BasicText(when {
+            actionError != null -> actionError!!
             error != null -> "Anki couldn't read that search: $error"
             list == null -> "Searching…"
             n == 0 -> if (search.isBlank()) "No cards yet. Import a deck from the Decks tab." else "No cards match ${search.ifBlank { "this" }}."
             else -> "$n ${if (n == 1) "card" else "cards"}, sorted by due" + if (search.isNotBlank()) " · $search" else ""
-        }, style = kBody(13, color = if (error != null) Ink.forgot else Ink.muted), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 4.dp))
+        }, style = kBody(13, color = if (error != null || actionError != null) Ink.forgot else Ink.muted), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 4.dp))
         KRule()
         LazyColumn(Modifier.weight(1f)) {
             items(list.orEmpty(), key = { it }) { id ->

@@ -1,7 +1,9 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 package app.kartei.reach
 
+import app.kartei.AnkiDay
 import java.time.LocalDate
+import java.time.ZonedDateTime
 
 /**
  * What the widget and the reminder need, written by Reach.storeDidUpdate so neither has to open the collection.
@@ -16,7 +18,12 @@ data class Snapshot(
     val forecast: List<Int> = emptyList(),
     /** The look chosen in Settings, "gruvbox" or "geist" (core/themes.json); snapshots written before it existed have none. */
     val family: String? = null,
+    /** The hour Anki's day starts (AnkiDay); null in snapshots written before it was stored, which then use the calendar day. */
+    val rolloverHour: Int? = null,
 ) {
+    /** Today as Anki counts it, so a snapshot written at 11 pm is still today's at 2 am. */
+    fun today(now: ZonedDateTime = ZonedDateTime.now()): LocalDate = AnkiDay.today(now, rolloverHour ?: 0)
+
     fun encode(): String = buildString {
         append("kartei-snapshot 1\n")
         append("day=").append(day.toEpochDay()).append('\n')
@@ -26,6 +33,7 @@ data class Snapshot(
         append("studied=").append(studied.map { it.toEpochDay() }.sorted().joinToString(",")).append('\n')
         append("forecast=").append(forecast.joinToString(",")).append('\n')
         family?.let { append("family=").append(it).append('\n') }
+        rolloverHour?.let { append("rollover=").append(it).append('\n') }
     }
 
     /** Estimated cards on [date]: today's live count, a forecast day, or the last forecast day as a floor further on. */
@@ -62,6 +70,7 @@ data class Snapshot(
                     studied = ints(kv["studied"]).map(LocalDate::ofEpochDay).toSet(),
                     forecast = ints(kv["forecast"]).map { it.toInt().coerceAtLeast(0) },
                     family = kv["family"]?.takeIf { it.isNotBlank() },
+                    rolloverHour = kv["rollover"]?.toIntOrNull()?.takeIf { it in 0..23 },
                 )
             }.getOrNull()
         }

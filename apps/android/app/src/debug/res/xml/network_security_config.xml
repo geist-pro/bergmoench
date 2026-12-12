@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug only: plain http to a sync server on this Mac (emulator alias 10.0.2.2) or the device itself. -->
+<!-- Debug only: plain http from Kotlin or the WebView to this Mac (emulator alias 10.0.2.2) or the device itself.
+     Sync does not consult this file; see sync/SyncText.kt for its own local-network rule. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">

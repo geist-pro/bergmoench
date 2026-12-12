@@ -1,7 +1,6 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 package app.kartei
 
-import android.app.Application
 import android.content.Context
 import app.kartei.core.Backend
 import app.kartei.core.DeckConfigMethods
@@ -10,7 +9,6 @@ import app.kartei.reach.KarteiWidget
 import app.kartei.reach.Reminders
 import app.kartei.reach.Snapshot
 import java.io.File
-import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,8 +26,9 @@ object Reach {
 
     fun storeDidUpdate(store: DeckStore) {
         if (store.phase != Phase.Ready) return
-        val context: Context = store.getApplication<Application>()
-        val today = LocalDate.now()
+        val context: Context = store.app
+        // Anki's day: studiedDays are offsets from it, and before 4 am it is still yesterday.
+        val today = store.today
         val base = Snapshot(
             day = today,
             cards = store.cardsToday,
@@ -37,6 +36,7 @@ object Reach {
             secondsPerCard = store.secondsPerCard,
             studied = store.studiedDays.map { today.plusDays(it.toLong()) }.toSet(),
             family = ThemePrefs.of(context).family.key,
+            rolloverHour = store.rolloverHour,
         )
         pending?.cancel()
         pending = scope.launch {

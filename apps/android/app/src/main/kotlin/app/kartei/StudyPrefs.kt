@@ -11,15 +11,20 @@ import app.kartei.core.setConfigJson
 /**
  * Kartei's own study settings, stored in the collection config. Defaults follow docs/science-defaults.md:
  * Simple (Forgot / Got it) for new users, since two and four buttons are equally accurate for FSRS.
+ * Changes show at once and are written through [saves], off the main thread: a write can wait behind a sync or an
+ * import that holds the collection, and the main thread must not wait with it.
  */
-class StudyPrefs {
+class StudyPrefs(private val saves: SerialWork) {
     enum class Detail { Simple, Full }
 
     var detail by mutableStateOf(Detail.Simple); private set
     var onboarded by mutableStateOf(true); private set
     var loaded by mutableStateOf(false); private set
-    private var backend: Backend? = null
+    /** Set when a change could not be saved. */
+    var error by mutableStateOf<String?>(null); private set
+    @Volatile private var backend: Backend? = null
 
+    /** Read the settings from the collection. Blocks: DeckStore calls it off the main thread, after opening and after a sync. */
     fun load(backend: Backend) {
         this.backend = backend
         detail = if (backend.configJson(DETAIL_KEY)?.trim('"') == "full") Detail.Full else Detail.Simple
@@ -27,8 +32,17 @@ class StudyPrefs {
         loaded = true
     }
 
-    fun updateDetail(d: Detail) { detail = d; backend?.setConfigJson(DETAIL_KEY, if (d == Detail.Full) "\"full\"" else "\"simple\"") }
-    fun finishOnboarding() { onboarded = true; backend?.setConfigJson(ONBOARDED_KEY, "true") }
+    fun updateDetail(d: Detail) { detail = d; write(DETAIL_KEY, if (d == Detail.Full) "\"full\"" else "\"simple\"") }
+    fun finishOnboarding() { onboarded = true; write(ONBOARDED_KEY, "true") }
+
+    private fun write(key: String, json: String) {
+        val backend = backend ?: return
+        saves.submit {
+            runCatching { backend.setConfigJson(key, json) }
+                .onSuccess { error = null }
+                .onFailure { error = "Could not save this setting: ${it.message ?: it}" }
+        }
+    }
 
     companion object {
         const val DETAIL_KEY = "kartei.detail"

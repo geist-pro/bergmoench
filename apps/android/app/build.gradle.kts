@@ -45,6 +45,8 @@ android {
     sourceSets["main"].java.srcDirs("../../../core/gen/java")
     sourceSets["main"].kotlin.srcDirs("../../../core/gen/kotlin")
     packaging { jniLibs { useLegacyPackaging = false } }
+    // Robolectric reads the merged manifest and resources (launch mode, intent filters, Application class).
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
 dependencies {
@@ -57,4 +59,7 @@ dependencies {
     // Must match the protoc that generated core/gen/java (protoc 36.x -> 4.36.x).
     implementation("com.google.protobuf:protobuf-javalite:4.36.2")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("androidx.test:core:1.7.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }

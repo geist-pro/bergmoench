@@ -41,6 +41,24 @@ class SyncTextTest {
         assertTrue(bad("http://").isNotEmpty())
     }
 
+    // Same rule as the Apple app (Sync.swift): plain http only inside the local network. The Rust client does not
+    // consult Android's network security config, so this check is the only gate.
+    @Test fun plainHttpOnlyOnTheLocalNetworkByDefault() {
+        assertEquals("http://192.168.1.20:8080/", (checkServerUrl("http://192.168.1.20:8080") as ServerCheck.Ok).url)
+        assertEquals("http://nas.local/", (checkServerUrl("nas.local") as ServerCheck.Ok).url)
+        assertEquals("https://example.org/", (checkServerUrl("example.org") as ServerCheck.Ok).url)
+        assertTrue((checkServerUrl("http://example.org") as ServerCheck.Bad).why.contains("unencrypted"))
+        assertTrue((checkServerUrl("http://8.8.8.8") as ServerCheck.Bad).why.contains("unencrypted"))
+    }
+
+    @Test fun aMovedEndpointIsCheckedLikeATypedOne() {
+        assertEquals("https://sync2.example.org/", movedEndpoint("https://sync2.example.org"))
+        assertEquals("http://192.168.1.5/", movedEndpoint("http://192.168.1.5/"))
+        assertNull(movedEndpoint("http://example.org/"))
+        assertNull(movedEndpoint("https://sync.ankiweb.net/"))
+        assertNull(movedEndpoint("ftp://example.org/"))
+    }
+
     @Test fun plainHttpOnlyWherePolicyAllows() {
         assertTrue(bad("http://10.0.2.2:27703", noHttp).contains("unencrypted"))
         assertTrue(bad("10.0.2.2:27703", noHttp).contains("unencrypted"))

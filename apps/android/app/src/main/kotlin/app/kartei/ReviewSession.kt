@@ -53,7 +53,10 @@ class ReviewSession(
     var activeQueue by mutableStateOf(anki.scheduler.QueuedCards.Queue.NEW); private set
     var answered by mutableStateOf(0); private set
     var remembered by mutableStateOf(0); private set
+    /** True when the last step taken in this session can still be undone in Anki (a sync empties Anki's undo queue). */
     var canUndo by mutableStateOf(false); private set
+    /** A problem that did not end the session, such as an undo that failed. */
+    var message by mutableStateOf<String?>(null); private set
     /** Anki's flag on the current card: 0 none, 1 red … 7 purple. */
     var flag by mutableStateOf(0); private set
     val hasCard get() = phase == ReviewPhase.Question || phase == ReviewPhase.Answer
@@ -97,6 +100,33 @@ class ReviewSession(
     private var deckNames: Map<Long, String> = emptyMap()
     private val deckOptions = HashMap<Long, Pair<Boolean, Boolean>>()
     private var audio: CardAudioOutput? = null
+    /** Anki's day for exam countdowns (AnkiDay); set in start. */
+    private var today: LocalDate = LocalDate.now()
+
+    /**
+     * This session's undoable steps, newest last, touched only on the worker thread. Anki has one undo queue for
+     * everything, so a flag set after an answer is what Undo takes back first; the stack says what each undo
+     * reverses and so which counters change.
+     */
+    private sealed interface Step {
+        data class Answered(val remembered: Boolean) : Step
+        data object Flagged : Step
+        data object PutAway : Step
+    }
+    private val steps = ArrayDeque<Step>()
+
+    val isClosed get() = work.isShutdown
+
+    /** Stop the worker when the session screen is left for good. Later taps do nothing. */
+    fun close() { work.shutdown() }
+
+    /** Tests: wait until the work handed to the worker so far is done. */
+    internal fun awaitIdle() { if (!work.isShutdown) runCatching { work.submit {}.get() } }
+
+    private fun submit(block: () -> Unit) {
+        if (work.isShutdown) return
+        runCatching { work.execute(block) } // a close racing this tap: nothing left to do
+    }
 
     /** Give the session somewhere to play sound. Without one, cards are silent. */
     fun attach(output: CardAudioOutput) {
@@ -119,6 +149,7 @@ class ReviewSession(
     }
 
     fun start() = perform {
+        runCatching { backend.timing().nextDayAt }.getOrNull()?.takeIf { it > 0 }?.let { today = AnkiDay.today(rolloverHour = AnkiDay.rolloverHour(it)) }
         backend.call(DecksMethods.setCurrentDeck, anki.decks.DeckId.newBuilder().setDid(deckId).build(), anki.collection.OpChanges.parser())
         if (exams.isNotEmpty()) {
             val names = backend.call(DecksMethods.getDeckNames, anki.decks.GetDeckNamesRequest.newBuilder().setSkipEmptyDefault(false).setIncludeFiltered(true).build(),
@@ -135,7 +166,7 @@ class ReviewSession(
         if (spec == null || want == null) { reveal(TypeAnswer.answer(rawAnswer, null)); return }
         revealing = true
         val typed = this.typed
-        work.execute {
+        submit {
             val compared = runCatching {
                 backend.call(CardRenderingMethods.compareAnswer, anki.card_rendering.CompareAnswerRequest.newBuilder().setExpected(want).setProvided(TypedText.forComparison(typed))
                     .setCombining(spec.combining).setIgnoreCase(spec.ignoreCase).build(), anki.generic.String.parser()).`val`
@@ -175,20 +206,27 @@ class ReviewSession(
             )
             answered += 1
             if (rating != Rating.Forgot) remembered += 1
-            canUndo = true
+            steps.addLast(Step.Answered(rating != Rating.Forgot))
         }
     }
 
     /** Set or clear (same flag again) the current card's flag. Stays on the card in Anki too. */
     fun toggleFlag(value: Int) {
         val card = current ?: return
+        val before = flag
         val newFlag = if (flag == value) 0 else value
         flag = newFlag
-        work.execute {
+        submit {
             runCatching {
                 backend.call(CardsMethods.setFlag, anki.cards.SetFlagRequest.newBuilder().addCardIds(card.card.id).setFlag(newFlag).build(),
                     anki.collection.OpChangesWithCount.parser())
+            }.onSuccess {
+                steps.addLast(Step.Flagged)
+            }.onFailure {
+                flag = before
+                message = "Couldn't change the flag: ${it.message ?: it}"
             }
+            refreshUndo()
         }
     }
 
@@ -202,29 +240,62 @@ class ReviewSession(
                 anki.scheduler.BuryOrSuspendCardsRequest.newBuilder().addCardIds(card.card.id)
                     .setMode(if (suspend) anki.scheduler.BuryOrSuspendCardsRequest.Mode.SUSPEND else anki.scheduler.BuryOrSuspendCardsRequest.Mode.BURY_USER).build(),
                 anki.collection.OpChangesWithCount.parser())
-            canUndo = true
+            steps.addLast(Step.PutAway)
         }
     }
 
+    /**
+     * Take back the newest step, as Anki's undo queue has it. Disabled at once, so a second tap before the first
+     * finished does not undo twice. A failure (a sync emptied the queue, the collection was busy) is a message;
+     * the session goes on.
+     */
     fun undo() {
-        if (!canUndo) return
+        if (!canUndo || work.isShutdown) return
+        canUndo = false
         stopAudio()
-        perform {
-            backend.call(CollectionMethods.undo, anki.generic.Empty.getDefaultInstance(), anki.collection.OpChangesAfterUndo.parser())
-            answered = maxOf(0, answered - 1)
-            canUndo = false
+        submit {
+            try {
+                val status = backend.call(CollectionMethods.getUndoStatus, anki.generic.Empty.getDefaultInstance(), anki.collection.UndoStatus.parser())
+                if (status.undo.isEmpty()) {
+                    steps.clear()
+                    message = "Nothing to undo: a sync cleared the undo history."
+                } else {
+                    backend.call(CollectionMethods.undo, anki.generic.Empty.getDefaultInstance(), anki.collection.OpChangesAfterUndo.parser())
+                    val step = steps.removeLastOrNull()
+                    if (step is Step.Answered) {
+                        answered = maxOf(0, answered - 1)
+                        if (step.remembered) remembered = maxOf(0, remembered - 1)
+                    }
+                    message = null
+                }
+            } catch (e: Throwable) {
+                message = "Couldn't undo: ${e.message ?: e}"
+            }
+            try { loadNext() } catch (e: Throwable) { phase = ReviewPhase.Failed(e.message ?: e.toString()) }
+            refreshUndo()
         }
+    }
+
+    /** Undo is offered while this session has steps and Anki still holds an undo entry for them. */
+    private fun refreshUndo() {
+        val ankiHasOne = runCatching {
+            backend.call(CollectionMethods.getUndoStatus, anki.generic.Empty.getDefaultInstance(), anki.collection.UndoStatus.parser()).undo.isNotEmpty()
+        }.getOrDefault(false)
+        if (!ankiHasOne) steps.clear()
+        canUndo = steps.isNotEmpty()
     }
 
     /** Run a backend step off the main thread, then load whichever card is next. */
     private fun perform(step: () -> Unit) {
-        work.execute {
+        submit {
             try {
                 step()
+                message = null
                 loadNext()
             } catch (e: Throwable) {
                 phase = ReviewPhase.Failed(e.message ?: e.toString())
             }
+            refreshUndo()
         }
     }
 
@@ -255,7 +326,7 @@ class ReviewSession(
         var cappedSet = emptySet<Rating>()
         var note: String? = null
         ExamLookup.examDate(home, deckNames, exams)?.let { exam ->
-            capped = capStates(next.states, ExamLookup.daysLeft(exam), Native::capStates)
+            capped = capStates(next.states, ExamLookup.daysLeft(exam, today), Native::capStates)
             cappedSet = Rating.entries.filter { stateFor(it, capped) != stateFor(it, next.states) }.toSet()
             if (cappedSet.isNotEmpty()) note = ExamLookup.note(exam)
         }

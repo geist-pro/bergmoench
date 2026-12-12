@@ -7,7 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
+import android.content.Intent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -15,7 +15,8 @@ import app.kartei.ui.AppShell
 import app.kartei.ui.ThemeState
 
 class MainActivity : ComponentActivity() {
-    private val store: DeckStore by viewModels()
+    /** The process's one store and backend (KarteiApp); never one per activity. */
+    private val store: DeckStore get() = (application as KarteiApp).store
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val theme = ThemePrefs.of(this)
@@ -34,6 +35,20 @@ class MainActivity : ComponentActivity() {
             }
             AppShell(store, prefs)
         }
+        // A .apkg opened from Files; not again when the activity is only recreated.
+        if (savedInstanceState == null) importFrom(intent)
+    }
+
+    /** singleTask: the widget, the reminder and Files come back here instead of starting a second activity. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        importFrom(intent)
+    }
+
+    /** Waits for the collection if it is still opening (DeckStore.importPackage). */
+    private fun importFrom(intent: Intent?) {
+        AppIntents.packageToImport(intent)?.let { store.importPackage(it) }
     }
 
     private fun applyWindow(family: app.kartei.ui.Family, dark: Boolean) {

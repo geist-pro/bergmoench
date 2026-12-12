@@ -119,6 +119,8 @@ fun ReviewScreen(session: ReviewSession, mediaFolder: File, prefs: app.kartei.St
         Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(2.dp).background(Ink.control)) {
             Box(Modifier.fillMaxWidth(session.progress).fillMaxHeight().background(Ink.text))
         }
+        // An undo or flag that failed: said here, and the session carries on.
+        session.message?.let { BasicText(it, style = body(13, color = Ink.forgot), modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
         when (val phase = session.phase) {
             ReviewPhase.Done -> Done(session, close)
             is ReviewPhase.Failed -> Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.Center) {

@@ -8,10 +8,8 @@ fun Backend.configJson(key: String): String? = runCatching {
     call(ConfigMethods.getConfigJson, anki.generic.String.newBuilder().setVal(key).build(), anki.generic.Json.parser()).json.toStringUtf8()
 }.getOrNull()
 
-/** Write a raw JSON value to the collection's config, without an undo entry. */
+/** Write a raw JSON value to the collection's config, without an undo entry. Throws BackendFailure, so callers can say it failed. */
 fun Backend.setConfigJson(key: String, json: String) {
-    runCatching {
-        run(ConfigMethods.setConfigJsonNoUndo, anki.config.SetConfigJsonRequest.newBuilder().setKey(key)
-            .setValueJson(ByteString.copyFromUtf8(json)).setUndoable(false).build())
-    }
+    run(ConfigMethods.setConfigJsonNoUndo, anki.config.SetConfigJsonRequest.newBuilder().setKey(key)
+        .setValueJson(ByteString.copyFromUtf8(json)).setUndoable(false).build())
 }

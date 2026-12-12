@@ -54,6 +54,16 @@ fun RemindersSection(store: DeckStore) {
     var on by remember { mutableStateOf(Reminders.isOn(context)) }
     var minute by remember { mutableIntStateOf(Reminders.minuteOfDay(context)) }
     var blocked by remember { mutableStateOf(false) }
+    // Notifications can be turned off (or back on) in system settings at any time, not only when the switch is
+    // flipped here: check again whenever the screen comes back.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) blocked = Reminders.isOn(context) && !Reminders.canNotify(context)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
 
     // Suggest the next quarter hour from now: no time of day is known to be better, so start from the present.
     val suggestion = remember { LocalTime.now().let { t -> ((t.hour * 60 + t.minute) / 15 + 1) * 15 % (24 * 60) } }

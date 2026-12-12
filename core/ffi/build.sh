@@ -2,12 +2,15 @@
 # Build kartei-core (Anki's backend + bridge) for macOS, iOS and Android, then
 # refresh what the apps consume: the XCFramework, the Android .so and the
 # generated Swift/Kotlin/Java message code. Run from anywhere.
-set -e
+# pipefail: cargo and xcodebuild are piped into grep/tail below; without it their failure
+# would be hidden behind the filter's own success and the script would carry on with stale libraries.
+set -e -o pipefail
 export PATH="$HOME/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin:$PATH"
 cd "$(dirname "$0")"
 # C code and Rust must agree on the minimum OS version, or the device link fails.
 export IPHONEOS_DEPLOYMENT_TARGET=17.0 MACOSX_DEPLOYMENT_TARGET=14.0
 NDK="${ANDROID_NDK_HOME:-$HOME/Library/Android/sdk/ndk/29.0.14206865}/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+# Only the filter's "no matching line" is forgiven here; the build's own status comes through pipefail.
 quiet() { grep -E "^error|-->|Finished" || true; }
 
 for T in aarch64-apple-darwin aarch64-apple-ios-sim aarch64-apple-ios; do

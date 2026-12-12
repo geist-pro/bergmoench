@@ -19,7 +19,7 @@ sealed interface ServerCheck {
     data class Bad(val why: String) : ServerCheck
 }
 
-/** Hosts on this device or the local network, where a missing scheme most likely means plain http. */
+/** Hosts on this device or the local network: a missing scheme most likely means plain http, and only these may use it. */
 internal fun isLocalHost(host: String): Boolean {
     val h = host.lowercase().trim('[', ']')
     if (h == "localhost" || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa")) return true
@@ -33,9 +33,11 @@ internal fun isLocalHost(host: String): Boolean {
 /**
  * Check and normalise a sync server address. A missing scheme becomes http:// for local hosts and https:// otherwise;
  * the result always ends in "/" because the backend resolves "sync/…" relative to it.
- * [cleartextAllowed] reports whether plain http may be used for a host (Android's network security config).
+ * [cleartextAllowed] reports whether plain http may be used for a host. By default only local-network hosts, the
+ * same rule as the Apple app: the password and the host key travel in every request. Android's network security
+ * config cannot decide this, because sync runs in the Rust backend's own HTTP client, which never asks it.
  */
-fun checkServerUrl(raw: String, cleartextAllowed: (String) -> Boolean): ServerCheck {
+fun checkServerUrl(raw: String, cleartextAllowed: (String) -> Boolean = ::isLocalHost): ServerCheck {
     val text = raw.trim()
     if (text.isEmpty()) return ServerCheck.Bad("Enter the address of your sync server.")
     if (text.any { it.isWhitespace() }) return ServerCheck.Bad("The address can't contain spaces.")
@@ -60,6 +62,13 @@ fun checkServerUrl(raw: String, cleartextAllowed: (String) -> Boolean): ServerCh
     val hostPart = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
     return ServerCheck.Ok("$scheme://$hostPart$port$path")
 }
+
+/**
+ * The address a server asked to move to (SyncCollectionResponse.new_endpoint), normalised, or null when it fails the
+ * same checks as an address typed in Settings: a server must not be able to move the login to plain http on the
+ * internet, or to AnkiWeb.
+ */
+fun movedEndpoint(raw: String): String? = (checkServerUrl(raw) as? ServerCheck.Ok)?.url
 
 /** "Synced just now", "Synced 12 min ago", "Synced 3 h ago", "Synced yesterday", "Synced on 3 Nov"; "Not synced yet". */
 fun syncedAgo(lastMillis: Long?, nowMillis: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String {

@@ -26,7 +26,7 @@ import app.kartei.ThemePrefs
 
 /**
  * Settings: each section lives in its own file (AppearanceSection, ReadingSection, StudySection, PaceSection,
- * RemindersSection, SyncSection). Reading is a row here that opens its own page.
+ * RemindersSection, SyncSection, BackupSection). Reading is a row here that opens its own page.
  */
 @Composable
 fun SettingsScreen(store: DeckStore, prefs: StudyPrefs, theme: ThemePrefs) {
@@ -46,5 +46,6 @@ fun SettingsScreen(store: DeckStore, prefs: StudyPrefs, theme: ThemePrefs) {
         PaceSection(store)
         RemindersSection(store)
         SyncSection(store)
+        BackupSection(store)
     }
 }

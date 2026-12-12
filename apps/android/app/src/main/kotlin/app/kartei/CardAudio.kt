@@ -79,8 +79,7 @@ class CardAudioPlayer(context: Context, private val mediaFolder: File) : CardAud
         val tag = queue.removeFirstOrNull() ?: run { setPlaying(false); return }
         when (tag.valueCase) {
             AVTag.ValueCase.SOUND_OR_VIDEO -> {
-                val file = File(mediaFolder, tag.soundOrVideo)
-                if (!file.isFile) { next(); return }
+                val file = soundFile(tag.soundOrVideo, mediaFolder) ?: run { next(); return }
                 val p = MediaPlayer()
                 runCatching {
                     p.setAudioAttributes(attributes)
@@ -108,6 +107,9 @@ class CardAudioPlayer(context: Context, private val mediaFolder: File) : CardAud
     }
 
     companion object {
+        /** The sound file a [sound:…] tag names, only if it lies directly in the media folder (the deck controls the name). */
+        fun soundFile(name: String, mediaFolder: File): File? = app.kartei.ui.mediaFile(name, mediaFolder)?.takeIf { it.isFile }
+
         /** Anki's lang is "en_US"; Locale wants "en-US". */
         fun locale(lang: String): Locale = Locale.forLanguageTag(lang.replace('_', '-'))
     }

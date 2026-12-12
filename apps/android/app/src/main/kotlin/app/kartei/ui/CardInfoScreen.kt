@@ -65,6 +65,8 @@ fun CardInfoScreen(store: DeckStore, cardId: Long, close: () -> Unit) {
     var stats by remember { mutableStateOf<anki.stats.CardStatsResponse?>(null) }
     var row by remember { mutableStateOf<BrowseRow?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    /** A flag or suspend that did not go through. */
+    var actionError by remember { mutableStateOf<String?>(null) }
     var version by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(cardId, version) {
@@ -76,7 +78,10 @@ fun CardInfoScreen(store: DeckStore, cardId: Long, close: () -> Unit) {
     }
     fun act(block: (app.kartei.core.Backend) -> Unit) {
         val backend = store.backend ?: return
-        scope.launch(Dispatchers.IO) { runCatching { block(backend) }; version++; store.refresh() }
+        scope.launch(Dispatchers.IO) {
+            actionError = runCatching { block(backend) }.exceptionOrNull()?.let { "Couldn't change the card: ${it.message ?: it}" }
+            version++; store.refresh()
+        }
     }
 
     Column(Modifier.fillMaxSize().background(Ink.bg).systemBarsPadding().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
@@ -86,6 +91,7 @@ fun CardInfoScreen(store: DeckStore, cardId: Long, close: () -> Unit) {
             BasicText(error?.let { "Card info could not be read: $it" } ?: "Reading the card…", style = kBody(15, color = Ink.muted), modifier = Modifier.padding(top = 12.dp))
             return@Column
         }
+        actionError?.let { BasicText(it, style = kBody(13, color = Ink.forgot), modifier = Modifier.padding(bottom = 8.dp)) }
         BasicText(r.question.ifBlank { "(empty question)" }, style = kDisplay(24, false), modifier = Modifier.padding(top = 4.dp, bottom = 16.dp).semantics { heading() })
         val memory = if (s.hasMemoryState()) s.memoryState else null
         Row(Modifier.fillMaxWidth()) {

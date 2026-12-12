@@ -2,7 +2,6 @@
 package app.kartei.sync
 
 import android.content.Context
-import android.security.NetworkSecurityPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,9 +48,7 @@ object SyncCenter {
 
     val lastServer: String get() = auth?.lastServer.orEmpty()
 
-    fun check(raw: String): ServerCheck = checkServerUrl(raw) { host ->
-        NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(host)
-    }
+    fun check(raw: String): ServerCheck = checkServerUrl(raw)
 
     private fun proto(l: SyncLogin) = anki.sync.SyncAuth.newBuilder().setHkey(l.hkey).setEndpoint(l.endpoint).build()
 
@@ -107,8 +104,14 @@ object SyncCenter {
                     anki.sync.SyncCollectionRequest.newBuilder().setAuth(proto(l)).setSyncMedia(true).build(),
                     anki.sync.SyncCollectionResponse.parser())
                 if (r.hasNewEndpoint() && r.newEndpoint.isNotBlank()) {
-                    val moved = l.copy(endpoint = r.newEndpoint)
-                    auth?.save(moved); login = moved
+                    // Checked like a typed address; a refused move keeps the old one and says so.
+                    val url = movedEndpoint(r.newEndpoint)
+                    if (url != null) {
+                        val moved = l.copy(endpoint = url)
+                        auth?.save(moved); login = moved
+                    } else {
+                        note = "The server asked to move to ${r.newEndpoint}, which Bergmönch doesn't accept. Kept ${l.endpoint}."
+                    }
                 }
                 if (r.serverMessage.isNotBlank()) note = "The server says: ${r.serverMessage}"
                 when (r.required) {
@@ -165,7 +168,8 @@ object SyncCenter {
         val now = System.currentTimeMillis()
         auth?.lastSyncMillis = now
         lastSync = now
-        store.refresh()
+        // Exam dates, deck languages and study settings may have come from another device.
+        store.afterSync()
     }
 
     /** Media syncs on a backend thread; wait for it so its errors reach the person. Cards are already synced by now. */

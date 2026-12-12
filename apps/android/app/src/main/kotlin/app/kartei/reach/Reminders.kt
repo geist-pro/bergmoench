@@ -11,7 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import app.kartei.MainActivity
+import app.kartei.AppIntents
 import app.kartei.R
 import app.kartei.ThemePrefs
 import app.kartei.Reach
@@ -67,7 +67,8 @@ object Reminders {
 
     internal fun fire(c: Context, scheduledAt: Long) {
         val now = System.currentTimeMillis()
-        val text = if (tooLate(scheduledAt, now)) null else reminderFor(Reach.read(c), LocalDate.now())
+        val snap = Reach.read(c)
+        val text = if (tooLate(scheduledAt, now)) null else reminderFor(snap, snap?.today() ?: LocalDate.now())
         if (text != null && canNotify(c)) post(c, text)
         KarteiWidget.updateAll(c)
         schedule(c)
@@ -78,8 +79,7 @@ object Reminders {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Study reminder", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Once a day at the time you chose, only when cards are due."
         })
-        val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val open = PendingIntent.getActivity(c, 0, AppIntents.openApp(c), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = android.app.Notification.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_kartei)
             .setContentTitle(text.title)

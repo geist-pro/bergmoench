@@ -13,7 +13,44 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.kartei.R
 import java.io.File
 
-private const val ORIGIN = "https://kartei.invalid"
+private const val HOST = "kartei.invalid"
+private const val ORIGIN = "https://$HOST"
+
+/**
+ * What a card page may load, and where a tapped link goes. A card's HTML comes from whoever made the deck, so it
+ * gets our own files and inline data and nothing else: no requests to the network (a tracking pixel would tell a
+ * stranger when you study), none to the device's files, and no navigating the card view away from the card.
+ * Pure string checks, so they are unit-tested on the JVM.
+ */
+internal object CardLinks {
+    enum class Request { Ours, Inline, Blocked }
+    enum class Navigation { External, Blocked }
+
+    /** Headers on our own responses. No Access-Control-Allow-Origin: only the card page itself (same origin) reads them. */
+    val headers: Map<String, String> = emptyMap()
+
+    private fun parts(url: String): Pair<String, String> {
+        val scheme = url.substringBefore(':', "").lowercase()
+        val host = url.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#')
+            .substringAfterLast('@').substringBefore(':').lowercase()
+        return scheme to host
+    }
+
+    fun request(url: String): Request {
+        val (scheme, host) = parts(url)
+        return when {
+            scheme == "https" && host == HOST -> Request.Ours
+            scheme == "data" || scheme == "blob" -> Request.Inline
+            else -> Request.Blocked
+        }
+    }
+
+    /** A web link opens in the browser; anything else (our origin, intent:, javascript:, file:) goes nowhere. */
+    fun navigation(url: String): Navigation {
+        val (scheme, host) = parts(url)
+        return if ((scheme == "http" || scheme == "https") && host.isNotEmpty() && host != HOST) Navigation.External else Navigation.Blocked
+    }
+}
 
 /**
  * A file directly inside [folder], or null. The name comes from the card's HTML, which an imported deck controls,
@@ -197,17 +234,35 @@ fun CardWeb(html: String, mediaFolder: File, modifier: Modifier = Modifier, onMe
                     }
                 }
                 settings.javaScriptEnabled = true
-                // Replay buttons post "play:q:0"; the page's JS calls KarteiBridge.post. Only our own pages load here.
+                // Cards read media through our own origin only (CardLinks); no file:// or content:// from card HTML.
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                // Replay buttons post "play:q:0"; the page's JS calls KarteiBridge.post. Only our own pages load here
+                // (shouldOverrideUrlLoading keeps the view on the card).
                 addJavascriptInterface(object {
                     @android.webkit.JavascriptInterface
                     fun post(message: String) { this@apply.post { latest.value(message) } }
                 }, "KarteiBridge")
                 webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        if (CardLinks.navigation(request.url.toString()) == CardLinks.Navigation.External && request.hasGesture()) {
+                            runCatching {
+                                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, request.url)
+                                    .addCategory(android.content.Intent.CATEGORY_BROWSABLE).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }
+                        return true
+                    }
+
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         val url = request.url
-                        if (url.host != "kartei.invalid") return null
-                        val name = url.lastPathSegment ?: return null
-                        val headers = mapOf("Access-Control-Allow-Origin" to "*")
+                        val headers = CardLinks.headers
+                        when (CardLinks.request(url.toString())) {
+                            CardLinks.Request.Inline -> return null
+                            CardLinks.Request.Blocked -> return WebResourceResponse("text/plain", null, 403, "Forbidden", headers, "".byteInputStream())
+                            CardLinks.Request.Ours -> {}
+                        }
+                        val name = url.lastPathSegment ?: return WebResourceResponse("text/plain", null, 404, "Not found", headers, "".byteInputStream())
                         return try {
                             when (url.pathSegments.firstOrNull()) {
                                 "app" -> if (name.startsWith("kartei-card")) {
@@ -242,6 +297,8 @@ fun CardWeb(html: String, mediaFolder: File, modifier: Modifier = Modifier, onMe
                 }
             }
         },
+        // The page, its JavaScript bridge and its timers go with the card screen.
+        onRelease = { it.destroy() },
         update = { web ->
             // Percent: system font scale times the Reading page's card text size (ReadingPrefs.textZoom).
             if (web.settings.textZoom != textZoom) web.settings.textZoom = textZoom

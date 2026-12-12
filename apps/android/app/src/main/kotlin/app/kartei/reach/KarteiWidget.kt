@@ -14,7 +14,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Bundle
 import android.widget.RemoteViews
-import app.kartei.MainActivity
+import app.kartei.AppIntents
 import app.kartei.R
 import app.kartei.Reach
 import app.kartei.ThemePrefs
@@ -48,7 +48,8 @@ class KarteiWidget : AppWidgetProvider() {
             val wDp = (if (portrait) o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) else o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)).takeIf { it > 0 } ?: 250
             val hDp = (if (portrait) o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT) else o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)).takeIf { it > 0 } ?: 110
             val snap = Reach.read(context)
-            val today = LocalDate.now()
+            // Anki's day, as the snapshot was counted (between midnight and 4 am it is still yesterday).
+            val today = snap?.today() ?: LocalDate.now()
             val family = Family.of(snap?.family) ?: ThemePrefs.DEFAULT_FAMILY
             val views = RemoteViews(context.packageName, R.layout.widget_kartei)
             val w = wDp.coerceIn(110, 600); val h = hDp.coerceIn(60, 400)
@@ -56,8 +57,7 @@ class KarteiWidget : AppWidgetProvider() {
                 views.setImageViewBitmap(viewId, WidgetArt(context, family, dark).render(snap, today, w, h))
                 views.setContentDescription(viewId, WidgetArt.describe(snap, today))
             }
-            val open = PendingIntent.getActivity(context, 1, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val open = PendingIntent.getActivity(context, 1, AppIntents.openApp(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             views.setOnClickPendingIntent(R.id.widget_root, open)
             runCatching { manager.updateAppWidget(id, views) }
         }

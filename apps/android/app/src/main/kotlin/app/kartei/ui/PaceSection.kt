@@ -27,7 +27,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +55,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import anki.deck_config.DeckConfig
 import app.kartei.DeckStore
+import app.kartei.Debounced
 import app.kartei.Insights
 import app.kartei.Phase
 import app.kartei.applyStartingPace
@@ -126,14 +129,15 @@ fun PaceSection(store: DeckStore) {
     }
     val conf = preset.config.config
 
-    fun save(edit: (DeckConfig.Config.Builder) -> Unit, fsrs: Boolean = state.fsrs) {
+    // Saves go through the store's queue: one at a time, in order, and not cancelled when Settings closes.
+    fun save(edit: (DeckConfig.Config.Builder) -> Unit, fsrs: Boolean = state.fsrs, failed: () -> Unit = {}) {
         val backend = store.backend ?: return
         val updated = preset.config.toBuilder().setConfig(preset.config.config.toBuilder().also(edit)).build()
         state.presets = state.presets.toMutableList().also { it[state.index] = preset.copy(config = updated) }
-        scope.launch(Dispatchers.IO) {
+        store.saves.submit {
             runCatching { backend.savePreset(preset.decks.first(), updated, fsrs) }
-                .onSuccess { store.refresh() }
-                .onFailure { state.error = "Could not save: ${it.message}" }
+                .onSuccess { state.error = null; store.refresh() }
+                .onFailure { state.error = "Could not save: ${it.message}"; failed() }
         }
     }
 
@@ -151,7 +155,8 @@ fun PaceSection(store: DeckStore) {
         KRule()
         LighterDays(conf.easyDaysPercentagesList) { days -> save({ it.clearEasyDaysPercentages().addAllEasyDaysPercentages(days) }) }
         KRule()
-        FsrsToggle(state.fsrs) { on -> state.fsrs = on; save({}, fsrs = on) }
+        // The switch shows what the collection has: back to the old position when the save failed.
+        FsrsToggle(state.fsrs) { on -> state.fsrs = on; save({}, fsrs = on, failed = { state.fsrs = !on }) }
         var advanced by remember { mutableStateOf(false) }
         KFact("Advanced", "", sub = "Learning steps, leech threshold, FSRS parameters", onClick = { advanced = true })
         if (advanced) AdvancedDialog(store, preset.config, state.fsrs, close = { advanced = false }) { updated -> save({ it.clear().mergeFrom(updated.config) }) }
@@ -236,7 +241,11 @@ private fun WorkloadCurve(curve: Map<Int, Double>, value: Int) {
 @Composable
 private fun NewCardsBlock(saved: Int, secondsPerCard: Double, retention: Double, state: PaceState, onSave: (Int) -> Unit) {
     var value by remember(saved) { mutableStateOf(saved) }
-    LaunchedEffect(value) { if (value != saved) { delay(700); onSave(value) } }
+    // One save after the stepper rests for 700 ms; leaving the screen sooner saves at once instead of dropping it.
+    val scope = rememberCoroutineScope()
+    val latestSave = rememberUpdatedState(onSave)
+    val pending = remember { Debounced<Int>(scope, 700) { latestSave.value(it) } }
+    DisposableEffect(Unit) { onDispose { pending.flush() } }
     val factor = Insights.workloadFactor(state.costs, retention)
     val reviews = Insights.steadyReviews(value, retention, factor)
     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -246,7 +255,7 @@ private fun NewCardsBlock(saved: Int, secondsPerCard: Double, retention: Double,
                 else "$value new settles at about $reviews reviews a day, about ${Insights.formatMinutes(Insights.minutesFor(reviews, secondsPerCard))}.",
                 style = kBody(14, color = Ink.muted))
         }
-        KStepper(value, 0..200, label = "new cards a day") { value = it }
+        KStepper(value, 0..200, label = "new cards a day") { value = it; pending.set(it) }
     }
 }
 

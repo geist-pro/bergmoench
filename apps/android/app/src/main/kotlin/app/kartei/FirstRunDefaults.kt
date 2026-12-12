@@ -12,18 +12,15 @@ object FirstRunDefaults {
     /**
      * Turn FSRS on once, through Anki's deck-options save so existing review history gets memory states.
      * After that the person's own choice stands: switching it off in Pace is never undone.
+     * Marked done only once it worked; a failed attempt (say, the collection was busy syncing) is tried again next start.
      */
     fun enableFsrsOnce(backend: Backend) {
         if (backend.configJson(FSRS_KEY) == "true") return
-        try {
-            val update = backend.configsFor(1)
-            if (!update.fsrs) {
-                val config = update.allConfigList.firstOrNull { it.config.id == update.currentDeck.configId }?.config ?: update.defaults
-                backend.savePreset(1, config, fsrs = true)
-            }
-        } catch (_: Throwable) {
-        } finally {
-            backend.setConfigJson(FSRS_KEY, "true")
+        val update = backend.configsFor(1)
+        if (!update.fsrs) {
+            val config = update.allConfigList.firstOrNull { it.config.id == update.currentDeck.configId }?.config ?: update.defaults
+            backend.savePreset(1, config, fsrs = true)
         }
+        backend.setConfigJson(FSRS_KEY, "true")
     }
 }

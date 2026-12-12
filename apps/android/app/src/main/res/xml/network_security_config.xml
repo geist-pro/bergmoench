@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Release: https only. Kartei's sync code asks this policy before using plain http,
-     because the Rust backend's own HTTP client does not consult it. -->
+<!-- Release: no plain http from Kotlin or the WebView. Sync does not go through this: it runs in the Rust
+     backend's own HTTP client, which does not consult this file. Kotlin checks sync addresses itself instead
+     (sync/SyncText.kt: plain http only to hosts on the local network, as on iOS and macOS). -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
 </network-security-config>
