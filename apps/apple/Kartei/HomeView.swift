@@ -16,6 +16,12 @@ struct HomeView: View {
     @State private var swipedOpen: Int64?
     @State private var examDeck: DeckRow?
 
+    /// The button opens one deck: when that is not everything due today, it names the deck and its share.
+    private func studyNowDetail(_ row: DeckRow) -> String {
+        let n = row.new + row.learning + row.due
+        return n >= store.cardsToday ? "\(n) cards" : "\(row.name): \(n) of \(store.cardsToday) cards"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -66,7 +72,7 @@ struct HomeView: View {
                     if let picked {
                         pickedStudy(picked).padding(.top, 8).padding(.bottom, 8).scrollFade()
                     } else if let first = store.rows.firstToStudy, store.cardsToday > 0 {
-                        Button { study(first) } label: { PrimaryLabel(title: "Study now", detail: "\(store.cardsToday) cards") }
+                        Button { study(first) } label: { PrimaryLabel(title: "Study now", detail: studyNowDetail(first)) }
                             .buttonStyle(.plain).keyboardShortcut(.defaultAction)
                             .padding(.top, 8).padding(.bottom, 8)
                             .scrollFade()
@@ -86,7 +92,7 @@ struct HomeView: View {
             Button("Delete deck", role: .destructive) { store.deleteDeck(row); swipedOpen = nil }
             Button("Cancel", role: .cancel) { swipedOpen = nil }
         } message: { row in
-            Text(DeleteCopy.message(hasChildren: row.hasChildren, synced: SyncController.shared.account != nil))
+            Text(DeleteCopy.message(hasChildren: row.hasChildren, synced: SyncController.shared.account != nil, filtered: row.filtered))
         }
         .sheet(item: $examDeck) { deck in
             ExamSheet(deck: deck, initial: store.examDates[deck.id]) { date in
@@ -488,7 +494,9 @@ struct SwipeToDelete<Content: View>: View {
 /// The delete-deck warning. With a sync account the deletion does not stay on this device: the next sync carries it
 /// to the server and from there to every other device.
 enum DeleteCopy {
-    static func message(hasChildren: Bool, synced: Bool) -> String {
+    static func message(hasChildren: Bool, synced: Bool, filtered: Bool = false) -> String {
+        // a filtered deck only borrows its cards: Anki sends them back to their own decks
+        if filtered { return "This is a filtered deck: its cards go back to their own decks with their review history. Nothing is deleted." }
         let what = hasChildren ? "Its subdecks, cards and review history" : "Its cards and review history"
         return synced ? "\(what) are deleted here and, with the next sync, on the server and your other devices. This can't be undone."
                       : "\(what) are deleted from this device. This can't be undone."

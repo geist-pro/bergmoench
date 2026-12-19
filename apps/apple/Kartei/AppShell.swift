@@ -91,6 +91,7 @@ struct AppShell: View {
             // someone who finished onboarding out of it).
             if let backend = store.backend { prefs.load(backend) }
         }
+        .modifier(KeepsCountsFresh(store: store, reviewing: session != nil))
         .onChange(of: store.studiedDays) { Reach.storeDidUpdate(store) }
         .onChange(of: store.cardsToday) { Reach.storeDidUpdate(store) }
         // The widget draws in the chosen family; the snapshot carries it.
@@ -252,5 +253,23 @@ struct AppShell: View {
             }
         }
         .overlay(alignment: .top) { Rectangle().fill(Ink.rule).frame(height: 1) }
+    }
+}
+
+/// Reads the decks again when what is due may have changed without a review closing: Pace saved or cards suspended
+/// in Browse, the app coming back to the front, a new day while it stayed open (yesterday's "nothing due" is no
+/// longer true). Not during a review; closing it refreshes anyway.
+private struct KeepsCountsFresh: ViewModifier {
+    let store: DeckStore
+    let reviewing: Bool
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .karteiCollectionChanged)) { _ in store.refresh() }
+            .onChange(of: scenePhase) { _, phase in if phase == .active, !reviewing { store.refresh() } }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+                if !reviewing { store.refresh() }
+            }
     }
 }

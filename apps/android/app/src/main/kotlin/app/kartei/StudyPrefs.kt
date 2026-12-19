@@ -26,9 +26,20 @@ class StudyPrefs(private val saves: SerialWork) {
 
     /** Read the settings from the collection. Blocks: DeckStore calls it off the main thread, after opening and after a sync. */
     fun load(backend: Backend) {
+        // As on Apple (Config.swift): on the first read, a collection that already has cards (it arrived by sync,
+        // or was used before onboarding existed) counts as onboarded, or onboarding's start defaults would
+        // overwrite its deck options and sync them out. Later reads (after a sync) never send someone who has
+        // finished onboarding back into it, even when a full download replaced the config.
+        val first = this.backend !== backend
+        val known = loaded && onboarded
         this.backend = backend
         detail = if (backend.configJson(DETAIL_KEY)?.trim('"') == "full") Detail.Full else Detail.Simple
-        onboarded = backend.configJson(ONBOARDED_KEY) == "true"
+        var done = backend.configJson(ONBOARDED_KEY)?.let { it == "true" }
+        if (done == null && (if (first) backend.hasCards() else known)) {
+            done = true
+            runCatching { markOnboarded(backend) }  // only saves the inference; the next read infers the same again
+        }
+        onboarded = done ?: false
         loaded = true
     }
 
@@ -45,6 +56,12 @@ class StudyPrefs(private val saves: SerialWork) {
     }
 
     companion object {
+        /** Record that this collection needs no onboarding. It also keeps its scheduler: no one-time FSRS switch. */
+        fun markOnboarded(backend: Backend) {
+            backend.setConfigJson(ONBOARDED_KEY, "true")
+            if (backend.configJson(FirstRunDefaults.FSRS_KEY) == null) backend.setConfigJson(FirstRunDefaults.FSRS_KEY, "true")
+        }
+
         const val DETAIL_KEY = "kartei.detail"
         const val ONBOARDED_KEY = "kartei.onboarded"
     }

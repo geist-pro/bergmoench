@@ -253,7 +253,10 @@ final class BrowseModel {
             var loaded: [Int64: BrowseRow] = [:]
             for cid in cids { if let row = try? Self.row(backend, cid, timing) { loaded[cid] = row } }
             let found = loaded
-            await MainActor.run { self.rows.merge(found) { $1 } }
+            await MainActor.run {
+                self.rows.merge(found) { $1 }
+                NotificationCenter.default.post(name: .karteiCollectionChanged, object: nil)
+            }
         }
     }
 

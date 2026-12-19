@@ -44,6 +44,7 @@ struct PaceAdvanced: View {
     @State private var relearn = ""
     @State private var learnBad = false
     @State private var relearnBad = false
+    @State private var confirmReset = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -85,7 +86,13 @@ struct PaceAdvanced: View {
                     .buttonStyle(.plain).disabled(pace.fitting || !pace.fsrs).padding(.top, 16)
                     .accessibilityHint("Fits the FSRS parameters to this preset's review history")
                     if !pace.fsrs { Meta("FSRS is off. Turn it on under Pace to fit parameters.").padding(.top, 6) }
-                    Button("Reset to Bergmönch's defaults") { resetDefaults() }
+                    Button("Reset to Bergmönch's defaults") { confirmReset = true }
+                        .confirmationDialog("Reset this preset to Bergmönch's defaults?", isPresented: $confirmReset, titleVisibility: .visible) {
+                            Button("Reset", role: .destructive) { resetDefaults() }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("Retention target, new cards a day, steps, leech threshold and maximum interval change for every deck that uses this preset.")
+                        }
                         .buttonStyle(.plain).font(Type.body(15, 500)).underline().foregroundStyle(Ink.text)
                         .frame(maxWidth: .infinity, minHeight: 44).padding(.top, 16)
                     Meta("Learning steps 1m 10m, relearning 10m, leech threshold 8, 90% retention, 10 new cards a day. Fitted FSRS parameters stay.")

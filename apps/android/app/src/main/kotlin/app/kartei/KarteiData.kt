@@ -2,6 +2,7 @@
 package app.kartei
 
 import app.kartei.core.Backend
+import app.kartei.core.configJson
 import app.kartei.core.CardsMethods
 import app.kartei.core.DeckConfigMethods
 import app.kartei.core.SchedulerMethods
@@ -22,6 +23,9 @@ data class Timing(val daysElapsed: Int, val nextDayAt: Long)
 
 fun Backend.timing(): Timing = call(SchedulerMethods.schedTimingToday, anki.generic.Empty.getDefaultInstance(), anki.scheduler.SchedTimingTodayResponse.parser())
     .let { Timing(it.daysElapsed, it.nextDayAt) }
+
+/** The collection has cards (it was used before, here or in Anki). */
+fun Backend.hasCards(): Boolean = runCatching { searchCardIds("deck:*", byDue = false).isNotEmpty() }.getOrDefault(false)
 
 /** Card ids matching an Anki search, sorted by due like the mockup. Throws BackendFailure on a search syntax error. */
 fun Backend.searchCardIds(search: String, byDue: Boolean = true): List<Long> {
@@ -119,6 +123,8 @@ fun Backend.fsrsEnabled(deckId: Long): Boolean = configsFor(deckId).fsrs
  * steps and leech threshold already match Anki's defaults and are left as they are.
  */
 fun Backend.applyStartingPace(deckIds: List<Long>, newPerDay: Int) {
+    // never on a collection already marked onboarded: one that came down from the sync server keeps its owner's deck options
+    if (configJson(StudyPrefs.ONBOARDED_KEY) == "true") return
     val seen = mutableSetOf<Long>()
     for (deck in deckIds) {
         val info = configsFor(deck)

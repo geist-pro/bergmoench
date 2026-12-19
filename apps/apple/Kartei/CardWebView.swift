@@ -253,7 +253,31 @@ struct CardWebView {
                 }
             }
         }
+
+        /// The system ends the page's content process when memory is short, most often while the app is in the
+        /// background; the view then comes back blank. Load the card again.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            reload(webView)
+        }
+
+        func reload(_ webView: WKWebView) {
+            guard !shown.isEmpty else { return }
+            webView.loadHTMLString(shown, baseURL: CardWebView.baseURL)
+        }
+
+        #if os(iOS)
+        /// Back in the foreground: if the content process went away without telling the delegate, the page no longer
+        /// answers script, so it is loaded again.
+        @objc func foreground() {
+            guard let web, !shown.isEmpty else { return }
+            web.evaluateJavaScript("document.body ? document.body.childElementCount : 0") { [weak self] result, error in
+                if error != nil || (result as? Int) == 0 { self?.reload(web) }
+            }
+        }
+        #endif
     }
+
+    static let baseURL = URL(string: "kartei://media/")
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -284,6 +308,8 @@ struct CardWebView {
         pan.delegate = context.coordinator
         pan.cancelsTouchesInView = false
         web.addGestureRecognizer(pan)
+        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.foreground),
+                                               name: UIApplication.willEnterForegroundNotification, object: nil)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:)))
         tap.delegate = context.coordinator
         tap.cancelsTouchesInView = false
@@ -311,7 +337,7 @@ struct CardWebView {
         #endif
         guard context.coordinator.shown != html else { return }
         context.coordinator.shown = html
-        web.loadHTMLString(html, baseURL: URL(string: "kartei://media/"))
+        web.loadHTMLString(html, baseURL: Self.baseURL)
     }
 }
 

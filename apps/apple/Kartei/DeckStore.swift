@@ -354,3 +354,8 @@ final class DeckStore {
         return out
     }
 }
+
+extension Notification.Name {
+    /// Something outside a review changed what is due (Pace saved, cards suspended in Browse): the shell reads the decks again.
+    static let karteiCollectionChanged = Notification.Name("kartei.collectionChanged")
+}

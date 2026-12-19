@@ -148,7 +148,17 @@ class ReviewSession(
         onMain { audio?.play(listOf(tag)) }
     }
 
-    fun start() = perform {
+    /** Once: the screen composes again on every configuration change (dark mode, font size, a resized window),
+     *  and the card on screen must not flip back to its question then. */
+    private var didStart = false
+
+    fun start() {
+        if (didStart) return
+        didStart = true
+        startNow()
+    }
+
+    private fun startNow() = perform {
         runCatching { backend.timing().nextDayAt }.getOrNull()?.takeIf { it > 0 }?.let { today = AnkiDay.today(rolloverHour = AnkiDay.rolloverHour(it)) }
         backend.call(DecksMethods.setCurrentDeck, anki.decks.DeckId.newBuilder().setDid(deckId).build(), anki.collection.OpChanges.parser())
         if (exams.isNotEmpty()) {
@@ -186,7 +196,7 @@ class ReviewSession(
     fun answer(rating: Rating) {
         val card = current ?: return
         if (phase != ReviewPhase.Answer) return
-        val taken = minOf(System.currentTimeMillis() - shownAt, 60_000).toInt()
+        val taken = (System.currentTimeMillis() - shownAt).coerceIn(0, 60_000).toInt()
         val states = this.states
         stopAudio()
         phase = ReviewPhase.Loading

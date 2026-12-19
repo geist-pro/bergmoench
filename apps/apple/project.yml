@@ -64,6 +64,8 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Bergmönch
         # Only standard HTTPS (sync with a self-hosted server); no own cryptography.
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        # A self-hosted sync server is usually on the home network: the system asks with this text.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Bergmönch syncs your cards with the sync server on your network that you entered in Settings.
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.education
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "-"

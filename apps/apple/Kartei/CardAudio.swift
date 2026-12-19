@@ -32,7 +32,8 @@ final class CardAudioPlayer: NSObject, CardAudioOutput, AVAudioPlayerDelegate, A
         stop()
         guard !tags.isEmpty else { return }
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        // lowers a podcast or music for the length of the card's sound instead of stopping it for good
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
         try? AVAudioSession.sharedInstance().setActive(true)
         #endif
         queue = tags
@@ -52,6 +53,10 @@ final class CardAudioPlayer: NSObject, CardAudioOutput, AVAudioPlayerDelegate, A
     private func setPlaying(_ value: Bool) {
         guard playing != value else { return }
         playing = value
+        #if os(iOS)
+        // done: let the other app's audio come back up
+        if !value { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        #endif
         onPlayingChange?(value)
     }
 

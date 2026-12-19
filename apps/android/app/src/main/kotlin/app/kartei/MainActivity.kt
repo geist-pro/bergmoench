@@ -39,7 +39,8 @@ class MainActivity : ComponentActivity() {
             AppShell(store, prefs)
         }
         // A .apkg opened from Files; not again when the activity is only recreated.
-        if (savedInstanceState == null) importFrom(intent)
+        // Nor when the task is reopened from Recents: its intent is still the old VIEW, whose file grant has run out.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) importFrom(intent)
     }
 
     /** singleTask: the widget, the reminder and Files come back here instead of starting a second activity. */

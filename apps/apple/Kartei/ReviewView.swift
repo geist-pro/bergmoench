@@ -577,6 +577,8 @@ struct ReviewView: View {
             }
         }
         .modifier(GradeBarSurface(grid: Type.isLarge))
+        // space also means Good, as the hint and Help > Keyboard Shortcuts say
+        .background { Button("") { session.answer(.good) }.keyboardShortcut(.space, modifiers: []).opacity(0).accessibilityHidden(true) }
         .padding(.top, 12)
     }
 

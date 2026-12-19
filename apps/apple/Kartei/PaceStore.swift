@@ -240,7 +240,11 @@ final class PaceStore {
             if Task.isCancelled { return }
             do {
                 try Self.write(backend, config: config, fsrs: fsrs, deck: deck, update: update)
-                await MainActor.run { self.error = nil }
+                await MainActor.run {
+                    self.error = nil
+                    // new cards a day and the limits change today's counts on Home, the widget and the reminder
+                    NotificationCenter.default.post(name: .karteiCollectionChanged, object: nil)
+                }
             } catch {
                 await MainActor.run { self.error = error.localizedDescription }
             }

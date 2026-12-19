@@ -71,6 +71,16 @@ fun AppShell(store: DeckStore, theme: ThemePrefs) {
         val backend = store.backend
         if (prefs.loaded && prefs.onboarded && backend != null) withContext(Dispatchers.IO) { runCatching { FirstRunDefaults.enableFsrsOnce(backend) } }
     }
+    // Back in the app (the process often lives for days): yesterday's "nothing due" is no longer true, and the
+    // widget and reminder follow the counts. Not during a review; closing it refreshes anyway.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && shell.session == null) store.refresh()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(store.rows, store.studiedDays) { Reach.storeDidUpdate(store) }
     // A guided first session that was cut short leaves its filtered deck behind; send its cards home.
     LaunchedEffect(store.rows, session) {

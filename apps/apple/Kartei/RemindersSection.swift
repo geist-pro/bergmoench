@@ -9,6 +9,7 @@ struct RemindersSection: View {
     @State private var settings = ReminderSettings()
     @State private var loaded = false
     @State private var denied = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -44,6 +45,12 @@ struct RemindersSection: View {
             guard let scope, !loaded else { return }
             settings = ReminderSettings.load(.standard, scope: scope)
             loaded = true
+        }
+        // notifications may have been turned off in the system's settings since: the switch alone would promise a reminder
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            if settings.enabled { denied = status == .denied }
         }
     }
 

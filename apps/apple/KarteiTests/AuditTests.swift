@@ -446,6 +446,10 @@ final class SmallFixTests: XCTestCase {
     func testDeleteWordingSaysTheDeletionSyncs() {
         XCTAssertTrue(DeleteCopy.message(hasChildren: false, synced: false).contains("from this device"))
         let synced = DeleteCopy.message(hasChildren: true, synced: true)
+        // a filtered deck only borrows cards: no warning about deleted cards
+        let filtered = DeleteCopy.message(hasChildren: false, synced: true, filtered: true)
+        XCTAssertTrue(filtered.contains("go back to their own decks"))
+        XCTAssertFalse(filtered.contains("can't be undone"))
         XCTAssertFalse(synced.contains("from this device"))
         XCTAssertTrue(synced.contains("next sync"), synced)
         XCTAssertTrue(synced.contains("subdecks"))

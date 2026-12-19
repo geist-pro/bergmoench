@@ -41,7 +41,7 @@ struct SyncSection: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Password").font(Type.body(12, 500)).foregroundStyle(Ink.muted)
                 SecureField("", text: $password).textContentType(.password).onSubmit(logIn)
-                    .textFieldStyle(.plain).font(Type.body(16)).foregroundStyle(Ink.text).frame(minHeight: 36)
+                    .textFieldStyle(.plain).font(Type.body(16)).foregroundStyle(Ink.text).frame(minHeight: 44)
                 Rectangle().fill(Ink.control).frame(height: 1)
             }
             Text("Only a login key is kept, in the Keychain; your password is not stored.")
@@ -59,7 +59,7 @@ struct SyncSection: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(Type.body(12, 500)).foregroundStyle(Ink.muted)
             TextField("", text: text, prompt: Text(prompt).foregroundStyle(Ink.muted))
-                .textFieldStyle(.plain).font(Type.body(16)).foregroundStyle(Ink.text).frame(minHeight: 36)
+                .textFieldStyle(.plain).font(Type.body(16)).foregroundStyle(Ink.text).frame(minHeight: 44)
             Rectangle().fill(Ink.control).frame(height: 1)
         }
     }

@@ -80,7 +80,7 @@ struct LibrarySidebar: View {
                 if due > 0 { Text("\(due)").font(Type.data(14)).foregroundStyle(Ink.text) }
             }
             .padding(.leading, 12 + CGFloat(row.depth) * 16).padding(.trailing, 12)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .background { if picked { RoundedRectangle(cornerRadius: 10).fill(Ink.surface2) } }
             .contentShape(Rectangle())
         }

@@ -329,8 +329,18 @@ final class SyncController {
 
     // MARK: - Sync
 
+    /// A sync changes the collection under the card on screen (a one-way download replaces it whole), and the
+    /// review would grade with what it read before. On the Mac the Settings window is one key away during a review.
+    private func refusedDuringReview() -> Bool {
+        guard pausedForReview else { return false }
+        if status == .needsChoice { pendingMediaUsn = nil }
+        status = .failed("Finish or close the review first, then sync.")
+        return true
+    }
+
     /// Normal sync, with media. A required one-way sync is never chosen silently when both sides have cards.
     func sync() {
+        guard !refusedDuringReview() else { return }
         guard let backend = store?.backend, let account, !isBusy else { return }
         status = .working("Syncing")
         Task.detached { [auth = account.auth] in
@@ -372,6 +382,7 @@ final class SyncController {
 
     /// The person's answer to the one-way choice. Upload replaces the server's copy; download replaces this device's.
     func resolveFullSync(upload: Bool) {
+        guard !refusedDuringReview() else { return }
         guard let backend = store?.backend, let account, status == .needsChoice else { return }
         let usn = pendingMediaUsn
         pendingMediaUsn = nil
@@ -392,6 +403,7 @@ final class SyncController {
 
     /// Ask for a one-way sync on purpose (Settings), e.g. after "the server and this device disagree".
     func requestFullSync() {
+        guard !refusedDuringReview() else { return }
         guard account != nil, !isBusy else { return }
         status = .needsChoice
     }
