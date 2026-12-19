@@ -40,6 +40,11 @@ WHAT_TO_TEST = (
     "4. The Home Screen widget, after a first review.\n"
     "A wrong card? The decks are open: github.com/geist-pro. Everything else: TestFlight feedback or e-mail."
 )
+# A later build: WHAT_TO_TEST in the environment (or a file named by WHAT_TO_TEST_FILE) replaces the first-beta text.
+if ENV.get("WHAT_TO_TEST_FILE"):
+    WHAT_TO_TEST = pathlib.Path(ENV["WHAT_TO_TEST_FILE"]).read_text().strip()
+elif ENV.get("WHAT_TO_TEST"):
+    WHAT_TO_TEST = ENV["WHAT_TO_TEST"]
 REVIEW_NOTES = (
     "No account and no sign-in. On first run the app offers three bundled course decks; choose one "
     "(or skip and import an .apkg file) and start a review. Sync is optional and only talks to a "
